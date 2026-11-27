@@ -1,0 +1,12 @@
+{
+  "name": "pdagent-orfs",
+  "image": "openroad/orfs:26Q4-615-g8ba54e723",
+  "postCreateCommand": "apt-get update && apt-get install -y python3-venv",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python"
+      ]
+    }
+  }
+}
