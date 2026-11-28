@@ -342,11 +342,9 @@ async function loadSelectedRun() {
   highlightCells.clear();
   ecoAddedSet.clear();
   setStatus("Loading " + runId + "...");
-  const [layResp, imgResp, digResp] = await Promise.all([
-    fetch("/api/layout?run_id=" + encodeURIComponent(runId)),
-    fetch("/api/images?run_id=" + encodeURIComponent(runId)),
-    fetch("/api/digest?run_id=" + encodeURIComponent(runId)),
-  ]);
+  const imgResp = await fetch("/api/images?run_id=" + encodeURIComponent(runId));
+  const layResp = await fetch("/api/layout?run_id=" + encodeURIComponent(runId));
+  const digResp = await fetch("/api/digest?run_id=" + encodeURIComponent(runId));
   layoutData = await layResp.json();
   const imgData = await imgResp.json();
   const dig = await digResp.json();
