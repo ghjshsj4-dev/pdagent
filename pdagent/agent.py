@@ -47,7 +47,7 @@ def call_llm(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dic
     req = urllib.request.Request(
         url,
         data=body,
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": "pdagent/0.2"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=120) as resp:
