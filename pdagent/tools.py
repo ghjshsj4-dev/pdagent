@@ -1,4 +1,9 @@
-"""Six typed Python tools with strict range checks for pdagent."""
+"""Typed Python tools with strict type + range validation for pdagent (v0.2).
+
+Note: generate_sdc is now an internal helper called only by run_flow (never exposed
+as an unguarded write tool). get_run_metrics is read-only and never launches OpenROAD
+outside the global lock.
+"""
 
 from __future__ import annotations
 
@@ -8,10 +13,10 @@ from typing import Any
 
 from pdagent.metrics import DEFAULT_ORFS_FLOW, collect_run_metrics
 from pdagent.rag import DEFAULT_KNOWLEDGE_DIR, KnowledgeIndex
-from pdagent.runner import run_orfs
-from pdagent.state import DEFAULT_STATE_DIR, ensure_state_dir, load_design_context, next_run_id
+from pdagent.runner import make_unique_run_id, run_orfs
+from pdagent.state import DEFAULT_STATE_DIR, ensure_state_dir, load_design_context
 
-_RUN_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,40}$")
+_RUN_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
 HITL_REQUIRED_TOOLS = {"run_flow"}
 
@@ -35,7 +40,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "list_runs",
-            "description": "List all recorded runs and their key timing/Fmax metrics.",
+            "description": "List all recorded runs and their key timing/validity metrics.",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -43,7 +48,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "get_run_metrics",
-            "description": "Return full canonical metrics for a specific run_id (e.g. smoke_01, run_01).",
+            "description": "Read cached canonical metrics for a completed run_id (read-only).",
             "parameters": {
                 "type": "object",
                 "properties": {"run_id": {"type": "string"}},
@@ -54,24 +59,8 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "generate_sdc",
-            "description": "Write a gcd/nangate45 SDC file with a validated clock_period_ns.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "run_id": {"type": "string"},
-                    "clock_period_ns": {"type": "number", "minimum": 0.10, "maximum": 10.0},
-                    "io_delay_pct": {"type": "number", "minimum": 0.05, "maximum": 0.45, "default": 0.20},
-                },
-                "required": ["run_id", "clock_period_ns"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
             "name": "run_flow",
-            "description": "Run one sequential ORFS gcd/nangate45 flow with validated parameters.",
+            "description": "Run one isolated sequential ORFS gcd/nangate45 flow with validated parameters.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -103,14 +92,25 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
 ]
 
 
-def _check_run_id(run_id: str) -> str:
+def _check_run_id(run_id: Any) -> str:
     if not isinstance(run_id, str) or not _RUN_ID_RE.match(run_id):
         raise ValueError(f"Invalid run_id: {run_id!r}")
     return run_id
 
 
-def _check_range(name: str, val: float | int, lo: float | int, hi: float | int) -> float | int:
-    if isinstance(val, bool) or not (lo <= val <= hi):
+def _check_float(name: str, val: Any, lo: float, hi: float) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{name}={val!r} must be a number (not bool)")
+    f = float(val)
+    if not (lo <= f <= hi):
+        raise ValueError(f"{name}={f!r} out of allowed range [{lo}, {hi}]")
+    return f
+
+
+def _check_int(name: str, val: Any, lo: int, hi: int) -> int:
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(f"{name}={val!r} must be an exact integer (not bool or float)")
+    if not (lo <= val <= hi):
         raise ValueError(f"{name}={val!r} out of allowed range [{lo}, {hi}]")
     return val
 
@@ -124,7 +124,7 @@ def search_knowledge(
 ) -> dict[str, Any]:
     if not isinstance(query, str) or not query.strip():
         raise ValueError("query must be a non-empty string")
-    k = int(_check_range("top_k", int(top_k), 1, 10))
+    k = _check_int("top_k", top_k, 1, 10)
     index = KnowledgeIndex(knowledge_dir=knowledge_dir)
     hits = index.retrieve(query=query, top_k=k, run_id=run_id, state_dir=state_dir)
     return {
@@ -141,10 +141,10 @@ def list_runs(state_dir: Path = DEFAULT_STATE_DIR) -> dict[str, Any]:
         rows.append({
             "run_id": run_id,
             "status": rec.get("status"),
+            "valid": rec.get("valid"),
             "params": rec.get("params"),
             "worst_slack_ns": m.get("worst_slack_ns"),
             "fmax_mhz": m.get("fmax_mhz"),
-            "timing_passed": m.get("timing_passed"),
         })
     return {"runs": rows}
 
@@ -154,26 +154,30 @@ def get_run_metrics(
     state_dir: Path = DEFAULT_STATE_DIR,
     orfs_flow: Path = DEFAULT_ORFS_FLOW,
 ) -> dict[str, Any]:
+    """Read-only metric lookup (never launches OpenROAD outside the global lock)."""
     rid = _check_run_id(run_id)
     ctx = load_design_context(state_dir)
     if rid in ctx:
         return ctx[rid]
-    metrics = collect_run_metrics("nangate45", "gcd", rid, orfs_flow=orfs_flow, include_sta=True)
+    metrics = collect_run_metrics("nangate45", "gcd", rid, orfs_flow=orfs_flow, include_sta=False)
     return {"run_id": rid, "platform": "nangate45", "design": "gcd", "metrics": metrics}
 
 
-def generate_sdc(
+def _write_sdc_internal(
     run_id: str,
     clock_period_ns: float,
     io_delay_pct: float = 0.20,
     state_dir: Path = DEFAULT_STATE_DIR,
-) -> dict[str, Any]:
+) -> Path:
     rid = _check_run_id(run_id)
-    clk = float(_check_range("clock_period_ns", float(clock_period_ns), 0.10, 10.0))
-    io_pct = float(_check_range("io_delay_pct", float(io_delay_pct), 0.05, 0.45))
+    clk = _check_float("clock_period_ns", clock_period_ns, 0.10, 10.0)
+    io_pct = _check_float("io_delay_pct", io_delay_pct, 0.05, 0.45)
 
     sdc_dir = ensure_state_dir(Path(state_dir) / "sdc")
     sdc_path = (sdc_dir / f"{rid}.sdc").resolve()
+    if sdc_path.exists():
+        raise FileExistsError(f"Refusing to overwrite existing SDC: {sdc_path}")
+
     sdc_text = (
         "current_design gcd\n\n"
         "set clk_name core_clock\n"
@@ -191,7 +195,7 @@ def generate_sdc(
         "set_output_delay [expr $clk_period * $clk_io_pct] -clock $clk_io_name [all_outputs]\n"
     )
     sdc_path.write_text(sdc_text, encoding="utf-8")
-    return {"run_id": rid, "clock_period_ns": clk, "sdc_file": str(sdc_path)}
+    return sdc_path
 
 
 def run_flow(
@@ -203,18 +207,23 @@ def run_flow(
     state_dir: Path = DEFAULT_STATE_DIR,
     orfs_flow: Path = DEFAULT_ORFS_FLOW,
 ) -> dict[str, Any]:
-    clk = float(_check_range("clock_period_ns", float(clock_period_ns), 0.10, 10.0))
-    util = int(_check_range("core_utilization", int(core_utilization), 20, 85))
-    addon = float(_check_range("place_density_lb_addon", float(place_density_lb_addon), 0.05, 0.40))
-    abc = int(abc_area)
-    if abc not in (0, 1):
-        raise ValueError(f"abc_area={abc_area!r} must be 0 or 1")
-    tns_pct = int(_check_range("tns_end_percent", int(tns_end_percent), 0, 100))
+    clk = round(_check_float("clock_period_ns", clock_period_ns, 0.10, 10.0), 4)
+    util = _check_int("core_utilization", core_utilization, 20, 85)
+    addon = round(_check_float("place_density_lb_addon", place_density_lb_addon, 0.05, 0.40), 2)
+    abc = _check_int("abc_area", abc_area, 0, 1)
+    tns_pct = _check_int("tns_end_percent", tns_end_percent, 0, 100)
 
-    run_id = next_run_id(prefix="run", state_dir=state_dir)
-    sdc_info = generate_sdc(run_id=run_id, clock_period_ns=clk, state_dir=state_dir)
-    params = {
-        "SDC_FILE": sdc_info["sdc_file"],
+    logical_params = {
+        "clock_period_ns": clk,
+        "CORE_UTILIZATION": util,
+        "PLACE_DENSITY_LB_ADDON": f"{addon:.2f}",
+        "ABC_AREA": abc,
+        "TNS_END_PERCENT": tns_pct,
+    }
+    run_id = make_unique_run_id(logical_params)
+    sdc_path = _write_sdc_internal(run_id=run_id, clock_period_ns=clk, state_dir=state_dir)
+    make_params = {
+        "SDC_FILE": str(sdc_path),
         "CORE_UTILIZATION": util,
         "PLACE_DENSITY_LB_ADDON": f"{addon:.2f}",
         "ABC_AREA": abc,
@@ -223,7 +232,7 @@ def run_flow(
     rec = run_orfs(
         platform="nangate45",
         design="gcd",
-        params=params,
+        params=make_params,
         variant=run_id,
         orfs_flow=orfs_flow,
         state_dir=state_dir,
@@ -257,7 +266,9 @@ def dispatch_tool(
     orfs_flow: Path = DEFAULT_ORFS_FLOW,
     knowledge_dir: Path = DEFAULT_KNOWLEDGE_DIR,
 ) -> dict[str, Any]:
-    """Execute one of the 6 registered tools by name with strict validation."""
+    """Execute a registered tool with strict type and range validation."""
+    if not isinstance(args, dict):
+        raise ValueError("Tool arguments must be a JSON object")
     if name == "search_knowledge":
         return search_knowledge(
             query=args["query"],
@@ -270,13 +281,6 @@ def dispatch_tool(
         return list_runs(state_dir=state_dir)
     if name == "get_run_metrics":
         return get_run_metrics(run_id=args["run_id"], state_dir=state_dir, orfs_flow=orfs_flow)
-    if name == "generate_sdc":
-        return generate_sdc(
-            run_id=args["run_id"],
-            clock_period_ns=args["clock_period_ns"],
-            io_delay_pct=args.get("io_delay_pct", 0.20),
-            state_dir=state_dir,
-        )
     if name == "run_flow":
         return run_flow(
             clock_period_ns=args["clock_period_ns"],
@@ -294,4 +298,4 @@ def dispatch_tool(
             state_dir=state_dir,
             orfs_flow=orfs_flow,
         )
-    raise ValueError(f"Unknown tool: {name!r}")
+    raise ValueError(f"Unknown or disallowed tool: {name!r}")

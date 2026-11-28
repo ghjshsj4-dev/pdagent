@@ -124,7 +124,7 @@ def inspect_run(
     openroad_bin = _find_openroad_bin() or str(DEFAULT_OPENROAD_BIN)
     query_outputs: dict[str, str | None] = {q: None for q in requested}
 
-    with openroad_lock(state_dir=state_dir):
+    with openroad_lock():
         proc = subprocess.Popen(
             [openroad_bin, "-no_init", "-exit"],
             stdin=subprocess.PIPE,

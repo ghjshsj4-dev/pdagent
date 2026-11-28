@@ -1,8 +1,9 @@
-"""Canonical metric extraction for pdagent.
+"""Canonical metric extraction and strict validity checks for pdagent (v0.2).
 
-Reads ORFS JSON reports (6_report.json / metadata.json) and optionally queries
-OpenSTA directly for signed worst_slack and report_checks JSON.
-Rule: missing or unparseable values ALWAYS stay None (JSON null), never 0.
+- Discovers metadata.json under reports/ first, then logs/, then 6_report.json.
+- Extracts per-clock Fmax (avoiding virtual-clock distortion) and all DRV counts.
+- Cross-checks 6_report.json WNS against OpenSTA WNS (with read_spef).
+- Missing or unparseable values ALWAYS stay None (JSON null), never 0.
 """
 
 from __future__ import annotations
@@ -46,13 +47,32 @@ def _find_openroad_bin() -> str | None:
     return None
 
 
-def load_json_metrics(json_path: Path) -> dict[str, Any]:
-    """Extract canonical metrics from an ORFS 6_report.json or metadata.json file."""
+def load_json_metrics(json_path: Path, target_clock: str = "core_clock") -> dict[str, Any]:
+    """Extract canonical metrics from ORFS metadata.json or 6_report.json."""
     raw = json.loads(Path(json_path).read_text(encoding="utf-8"))
 
     worst_slack_ns = _to_float(raw.get("finish__timing__setup__ws"))
-    fmax_hz = _to_float(raw.get("finish__timing__fmax"))
-    fmax_mhz = round(fmax_hz / 1e6, 3) if fmax_hz is not None else None
+    hold_slack_ns = _to_float(raw.get("finish__timing__hold__ws"))
+
+    fmax_by_clock: dict[str, float] = {}
+    for k, v in raw.items():
+        if k.startswith("finish__timing__fmax__clock:"):
+            clk_name = k.split("finish__timing__fmax__clock:", 1)[1]
+            hz = _to_float(v)
+            if hz is not None:
+                fmax_by_clock[clk_name] = round(hz / 1e6, 3)
+
+    if target_clock in fmax_by_clock:
+        fmax_mhz: float | None = fmax_by_clock[target_clock]
+    else:
+        fmax_hz = _to_float(raw.get("finish__timing__fmax"))
+        fmax_mhz = round(fmax_hz / 1e6, 3) if fmax_hz is not None else None
+
+    max_slew = _to_int(raw.get("finish__timing__drv__max_slew"))
+    max_cap = _to_int(raw.get("finish__timing__drv__max_cap"))
+    max_fanout = _to_int(raw.get("finish__timing__drv__max_fanout"))
+    drv_parts = [v for v in (max_slew, max_cap, max_fanout) if v is not None]
+    drv_total = sum(drv_parts) if len(drv_parts) == 3 else None
 
     timing_passed: bool | None = None
     if worst_slack_ns is not None:
@@ -61,18 +81,49 @@ def load_json_metrics(json_path: Path) -> dict[str, Any]:
     return {
         "worst_slack_ns": worst_slack_ns,
         "tns_ns": _to_float(raw.get("finish__timing__setup__tns")),
-        "hold_slack_ns": _to_float(raw.get("finish__timing__hold__ws")),
+        "hold_slack_ns": hold_slack_ns,
         "hold_tns_ns": _to_float(raw.get("finish__timing__hold__tns")),
         "fmax_mhz": fmax_mhz,
+        "fmax_by_clock_mhz": fmax_by_clock,
         "core_area_um2": _to_float(raw.get("finish__design__core__area")),
         "die_area_um2": _to_float(raw.get("finish__design__die__area")),
         "instance_area_um2": _to_float(raw.get("finish__design__instance__area")),
         "utilization": _to_float(raw.get("finish__design__instance__utilization")),
         "power_total_w": _to_float(raw.get("finish__power__total")),
         "setup_violation_count": _to_int(raw.get("finish__timing__drv__setup_violation_count")),
+        "drv_max_slew": max_slew,
+        "drv_max_cap": max_cap,
+        "drv_max_fanout": max_fanout,
+        "drv_total": drv_total,
         "flow_errors": _to_int(raw.get("finish__flow__errors__count")),
         "timing_passed": timing_passed,
     }
+
+
+def evaluate_validity(status: str, metrics: dict[str, Any]) -> dict[str, Any]:
+    """Hard QoR validity predicate: status==ok, setup>=0, hold>=0, drv==0, errors==0."""
+    reasons: list[str] = []
+    if status != "ok":
+        reasons.append(f"status={status}")
+    ws = metrics.get("worst_slack_ns")
+    if ws is None:
+        reasons.append("missing_setup_slack")
+    elif ws < 0.0:
+        reasons.append(f"setup_violation({ws})")
+    hs = metrics.get("hold_slack_ns")
+    if hs is None:
+        reasons.append("missing_hold_slack")
+    elif hs < 0.0:
+        reasons.append(f"hold_violation({hs})")
+    drv = metrics.get("drv_total")
+    if drv is not None and drv > 0:
+        reasons.append(f"drv_violations({drv})")
+    errs = metrics.get("flow_errors")
+    if errs is not None and errs > 0:
+        reasons.append(f"flow_errors({errs})")
+    if metrics.get("sta_consistent") is False:
+        reasons.append(f"sta_report_mismatch({metrics.get('sta_delta_ns')})")
+    return {"valid": len(reasons) == 0, "reasons": reasons}
 
 
 def query_opensta_timing(
@@ -82,7 +133,7 @@ def query_opensta_timing(
     spef_path: Path | None = None,
     timeout_s: int = 60,
 ) -> dict[str, Any]:
-    """Run OpenSTA via OpenROAD to get signed worst_slack (ns) and worst path JSON."""
+    """Run OpenSTA via OpenROAD to get signed worst_slack (ns) and top path JSON."""
     result: dict[str, Any] = {
         "sta_worst_slack_ns": None,
         "worst_path_slack_ns": None,
@@ -143,12 +194,12 @@ def query_opensta_timing(
                 slack_s = _to_float(top.get("slack"))
                 arr_s = _to_float(top.get("data_arrival_time"))
                 req_s = _to_float(top.get("required_time"))
-                points = top.get("points") or []
+                pts = top.get("points") or top.get("path") or []
                 result["worst_path_slack_ns"] = round(slack_s * 1e9, 6) if slack_s is not None else None
                 result["worst_path_arrival_ns"] = round(arr_s * 1e9, 6) if arr_s is not None else None
                 result["worst_path_required_ns"] = round(req_s * 1e9, 6) if req_s is not None else None
-                result["worst_path_endpoint"] = points[-1].get("pin") if points else None
-                result["worst_path_depth"] = len(points) if points else None
+                result["worst_path_endpoint"] = pts[-1].get("pin") if pts else None
+                result["worst_path_depth"] = len(pts) if pts else None
         except json.JSONDecodeError:
             pass
 
@@ -168,12 +219,16 @@ def collect_run_metrics(
     rep_dir = Path(orfs_flow) / "reports" / platform / design / variant
     lib_dir = Path(orfs_flow) / "platforms" / platform / "lib"
 
-    json_path = log_dir / "metadata.json"
-    if not json_path.exists():
-        json_path = log_dir / "6_report.json"
+    candidates = [
+        rep_dir / "metadata.json",
+        log_dir / "metadata.json",
+        log_dir / "6_report.json",
+    ]
+    json_path = next((p for p in candidates if p.exists()), None)
 
-    if json_path.exists():
+    if json_path is not None:
         metrics = load_json_metrics(json_path)
+        metrics["source_json"] = str(json_path)
     else:
         metrics = {
             "worst_slack_ns": None,
@@ -181,15 +236,24 @@ def collect_run_metrics(
             "hold_slack_ns": None,
             "hold_tns_ns": None,
             "fmax_mhz": None,
+            "fmax_by_clock_mhz": {},
             "core_area_um2": None,
             "die_area_um2": None,
             "instance_area_um2": None,
             "utilization": None,
             "power_total_w": None,
             "setup_violation_count": None,
+            "drv_max_slew": None,
+            "drv_max_cap": None,
+            "drv_max_fanout": None,
+            "drv_total": None,
             "flow_errors": None,
             "timing_passed": None,
+            "source_json": None,
         }
+
+    metrics["sta_delta_ns"] = None
+    metrics["sta_consistent"] = None
 
     if include_sta:
         sta = query_opensta_timing(
@@ -202,6 +266,10 @@ def collect_run_metrics(
         if metrics["worst_slack_ns"] is None and sta["sta_worst_slack_ns"] is not None:
             metrics["worst_slack_ns"] = sta["sta_worst_slack_ns"]
             metrics["timing_passed"] = sta["sta_worst_slack_ns"] >= 0.0
+        elif metrics["worst_slack_ns"] is not None and sta["sta_worst_slack_ns"] is not None:
+            delta = round(abs(metrics["worst_slack_ns"] - sta["sta_worst_slack_ns"]), 6)
+            metrics["sta_delta_ns"] = delta
+            metrics["sta_consistent"] = delta <= 0.006
 
     webp_files = sorted(str(p) for p in rep_dir.glob("*.webp")) if rep_dir.exists() else []
     metrics["webp_count"] = len(webp_files)

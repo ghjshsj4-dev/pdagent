@@ -1,42 +1,39 @@
-"""Sequential ORFS runner for pdagent.
+"""Sequential ORFS runner for pdagent (v0.2).
 
-Key safety guarantees:
-- Sources /OpenROAD-flow-scripts/env.sh from flow/ without using shell=True for make.
-- Assigns unique FLOW_VARIANT IDs (run_01, run_02, ...).
-- Uses start_new_session=True + os.killpg() on timeout so no orphan OpenROAD processes survive.
-- Holds an exclusive file lock (runs/.openroad.lock) so ORFS runs and MCP never overlap.
+Guarantees:
+- One global exclusive lock (/tmp/pdagent-orfs.lock) across all runs, tests, and MCP.
+- Collision-proof run IDs (run_<utc>_<paramhash8>) and refuses to overwrite existing ORFS variants.
+- Passes NUM_CORES=2 for 2-core Codespaces and strips active .venv from PATH.
+- Uses shell=False, start_new_session=True, and os.killpg() on timeout.
 """
 
 from __future__ import annotations
 
 import fcntl
+import hashlib
+import json
 import os
 import re
 import signal
 import subprocess
 import time
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from pdagent.metrics import DEFAULT_ORFS_FLOW, collect_run_metrics
-from pdagent.state import (
-    DEFAULT_STATE_DIR,
-    append_event,
-    ensure_state_dir,
-    next_run_id,
-    save_run_context,
-)
+from pdagent.metrics import DEFAULT_ORFS_FLOW, collect_run_metrics, evaluate_validity
+from pdagent.state import DEFAULT_STATE_DIR, append_event, ensure_state_dir, save_run_context
 
+GLOBAL_LOCK_PATH = Path("/tmp/pdagent-orfs.lock")
 _SAFE_VAR_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 
 @contextmanager
-def openroad_lock(state_dir: Path = DEFAULT_STATE_DIR) -> Iterator[None]:
-    """Exclusive non-blocking lock shared between runner.py and mcp_inspector.py."""
-    base = ensure_state_dir(state_dir)
-    lock_path = base / ".openroad.lock"
-    with lock_path.open("a+", encoding="utf-8") as lock_file:
+def openroad_lock(lock_path: Path = GLOBAL_LOCK_PATH) -> Iterator[None]:
+    """Single global exclusive non-blocking lock shared by runner, metrics STA, and MCP."""
+    Path(lock_path).parent.mkdir(parents=True, exist_ok=True)
+    with Path(lock_path).open("a+", encoding="utf-8") as lock_file:
         try:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
@@ -48,6 +45,18 @@ def openroad_lock(state_dir: Path = DEFAULT_STATE_DIR) -> Iterator[None]:
             yield
         finally:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+def param_fingerprint(params: dict[str, Any]) -> str:
+    """Deterministic 8-char SHA-256 fingerprint of quantized run parameters."""
+    canonical = json.dumps(params, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:8]
+
+
+def make_unique_run_id(params: dict[str, Any], prefix: str = "run") -> str:
+    """Create a collision-proof run ID: run_<YYYYMMDDTHHMMSSZ>_<hash8>."""
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"{prefix}_{ts}_{param_fingerprint(params)}"
 
 
 def _load_orfs_env(orfs_flow: Path = DEFAULT_ORFS_FLOW) -> dict[str, str]:
@@ -118,6 +127,9 @@ def run_process_with_killpg(
             "duration_s": round(time.monotonic() - t0, 2),
             "output_tail": f"Timed out after {timeout_s}s and killed process group.",
         }
+    finally:
+        if proc.stdout:
+            proc.stdout.close()
 
 
 def run_orfs(
@@ -128,28 +140,44 @@ def run_orfs(
     orfs_flow: Path = DEFAULT_ORFS_FLOW,
     state_dir: Path = DEFAULT_STATE_DIR,
     timeout_s: float = 600.0,
+    num_cores: int = 2,
 ) -> dict[str, Any]:
-    """Run one sequential ORFS flow, collect canonical metrics, and persist state."""
-    overrides = params or {}
+    """Run one isolated, sequential ORFS flow, verify metrics, and persist state."""
+    overrides = dict(params or {})
     for key in overrides:
         if not _SAFE_VAR_NAME.match(key):
             raise ValueError(f"Unsafe make variable name: {key!r}")
 
-    with openroad_lock(state_dir=state_dir):
-        run_id = variant or next_run_id(prefix="run", state_dir=state_dir)
-        design_config = f"./designs/{platform}/{design}/config.mk"
+    fp = param_fingerprint(overrides)
+    run_id = variant or make_unique_run_id(overrides)
 
+    with openroad_lock():
+        existing_res = Path(orfs_flow) / "results" / platform / design / run_id
+        if existing_res.exists():
+            raise FileExistsError(
+                f"Refusing to reuse existing ORFS variant directory: {existing_res}. "
+                "Every run must use a fresh, collision-proof run_id."
+            )
+
+        run_meta_dir = ensure_state_dir(Path(state_dir) / "meta" / run_id)
+        (run_meta_dir / "params.json").write_text(
+            json.dumps({"run_id": run_id, "fingerprint": fp, "params": overrides}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+        design_config = f"./designs/{platform}/{design}/config.mk"
         cmd = [
             "make",
             f"DESIGN_CONFIG={design_config}",
             f"FLOW_VARIANT={run_id}",
+            f"NUM_CORES={int(num_cores)}",
         ]
         for key, val in sorted(overrides.items()):
             cmd.append(f"{key}={val}")
 
         append_event(
             "run_started",
-            {"run_id": run_id, "platform": platform, "design": design, "params": overrides},
+            {"run_id": run_id, "fingerprint": fp, "platform": platform, "design": design, "params": overrides},
             state_dir=state_dir,
         )
 
@@ -163,15 +191,19 @@ def run_orfs(
             orfs_flow=orfs_flow,
             include_sta=(exec_res["status"] == "ok"),
         )
+        validity = evaluate_validity(exec_res["status"], metrics)
 
         record = {
             "run_id": run_id,
+            "fingerprint": fp,
             "platform": platform,
             "design": design,
             "params": overrides,
             "status": exec_res["status"],
             "returncode": exec_res["returncode"],
             "duration_s": exec_res["duration_s"],
+            "valid": validity["valid"],
+            "validity_reasons": validity["reasons"],
             "metrics": metrics,
         }
         save_run_context(run_id, record, state_dir=state_dir)
@@ -179,10 +211,12 @@ def run_orfs(
             "run_completed",
             {
                 "run_id": run_id,
+                "fingerprint": fp,
                 "status": exec_res["status"],
                 "duration_s": exec_res["duration_s"],
                 "worst_slack_ns": metrics.get("worst_slack_ns"),
-                "timing_passed": metrics.get("timing_passed"),
+                "valid": validity["valid"],
+                "validity_reasons": validity["reasons"],
             },
             state_dir=state_dir,
         )

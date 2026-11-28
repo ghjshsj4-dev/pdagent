@@ -106,7 +106,14 @@ def run_agent(
             tc_id = tc.get("id", f"call_{step}")
             fn_name = tc["function"]["name"]
             raw_args = tc["function"].get("arguments", "{}")
-            args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+            try:
+                args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+            except json.JSONDecodeError as exc:
+                args = {}
+                tool_output = {"status": "error", "error": f"Malformed JSON args: {exc}"}
+                trace.append({"type": "tool", "step": step, "name": fn_name, "args": raw_args, "approved": False, "output": tool_output})
+                messages.append({"role": "tool", "tool_call_id": tc_id, "name": fn_name, "content": json.dumps(tool_output)})
+                continue
 
             if is_replay:
                 rec = _pop_replay("tool")
