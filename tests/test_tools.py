@@ -10,7 +10,7 @@ from pdagent.tools import TOOL_SCHEMAS, dispatch_tool
 
 class TestTools(unittest.TestCase):
     def test_offline_tools_and_strict_type_checks(self) -> None:
-        self.assertEqual(len(TOOL_SCHEMAS), 5)
+        self.assertEqual(len(TOOL_SCHEMAS), 7)
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp)
             save_run_context(

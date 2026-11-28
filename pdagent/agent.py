@@ -88,6 +88,8 @@ def run_agent(
             raise RuntimeError(f"Replay trace mismatch: expected {expected_type!r}")
         return replay_queue.pop(0)
 
+    append_event("agent_started", {"prompt": user_prompt[:300], "replay": is_replay}, state_dir=state_dir)
+    print(f"\n[pdagent] Goal: {user_prompt[:140]}", flush=True)
     final_text = ""
     for step in range(1, max_steps + 1):
         if is_replay:
@@ -139,9 +141,10 @@ def run_agent(
                 "approved": approved,
                 "output": tool_output,
             })
+            print(f"[pdagent][step {step}] tool={fn_name} args={json.dumps(args)} approved={approved}", flush=True)
             append_event(
                 "agent_tool_call",
-                {"step": step, "tool": fn_name, "approved": approved, "replay": is_replay},
+                {"step": step, "tool": fn_name, "args": args, "approved": approved, "replay": is_replay},
                 state_dir=state_dir,
             )
             messages.append({
@@ -156,6 +159,7 @@ def run_agent(
         ensure_state_dir(out_path.parent)
         out_path.write_text(json.dumps(trace, indent=2) + "\n", encoding="utf-8")
 
+    append_event("agent_finished", {"summary": final_text[:300], "steps": len(trace), "replay": is_replay}, state_dir=state_dir)
     return {"final_response": final_text, "trace": trace, "replay": is_replay}
 
 

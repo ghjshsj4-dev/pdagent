@@ -28,6 +28,7 @@ TOOL_TIERS: dict[str, str] = {
     "query_top_paths": "R1_ANALYSIS",
     # W1 Sandboxed Write: fresh isolated ORFS run, counts against budget
     "run_flow": "W1_SANDBOX_WRITE",
+    "run_setup_eco": "W1_SANDBOX_WRITE",
     # W2 Shared Write: always denied during automated benchmarks
     "generate_sdc": "W2_SHARED_WRITE",
     "edit_config": "W2_SHARED_WRITE",
@@ -154,7 +155,7 @@ class PolicyEngine:
         elif tier in ("R0_READ", "R1_ANALYSIS"):
             res = PolicyDecision("ALLOW", tier, "Read/analysis tool permitted.")
         elif tier == "W1_SANDBOX_WRITE":
-            res = self._check_write(args, search_state)
+            res = self._check_write(tool_name, args, search_state)
         else:
             res = PolicyDecision("DENY", tier, f"Unhandled tier: {tier}")
 
@@ -165,7 +166,9 @@ class PolicyEngine:
         )
         return res
 
-    def _check_write(self, args: dict[str, Any], st: SearchState | None) -> PolicyDecision:
+    def _check_write(self, tool_name: str, args: dict[str, Any], st: SearchState | None) -> PolicyDecision:
+        if tool_name == "run_setup_eco":
+            return PolicyDecision("ALLOW" if self.auto_approve_w1 else "NEEDS_APPROVAL", "W1_SANDBOX_WRITE", "Sandboxed setup ECO requires HITL approval.")
         if st is not None:
             if st.runs_used >= st.max_runs:
                 return PolicyDecision("DENY", "W1_SANDBOX_WRITE", f"Run budget exhausted ({st.runs_used}/{st.max_runs}).")

@@ -11,6 +11,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from pdagent.diagnostics import build_run_digest
+from pdagent.layout_eco import run_setup_eco as _run_setup_eco
 from pdagent.metrics import DEFAULT_ORFS_FLOW, collect_run_metrics
 from pdagent.rag import DEFAULT_KNOWLEDGE_DIR, KnowledgeIndex
 from pdagent.runner import make_unique_run_id, run_orfs
@@ -18,7 +20,7 @@ from pdagent.state import DEFAULT_STATE_DIR, ensure_state_dir, load_design_conte
 
 _RUN_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
-HITL_REQUIRED_TOOLS = {"run_flow"}
+HITL_REQUIRED_TOOLS = {"run_flow", "run_setup_eco"}
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
@@ -86,6 +88,30 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "run_id_b": {"type": "string"},
                 },
                 "required": ["run_id_a", "run_id_b"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_run_digest",
+            "description": "Return full Physical Design Run Digest (stage WNS, top-5 paths, cell vs net delay split, diagnosis tags).",
+            "parameters": {
+                "type": "object",
+                "properties": {"run_id": {"type": "string"}},
+                "required": ["run_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_setup_eco",
+            "description": "Run a fast sandboxed OpenROAD setup-timing ECO (remove_fillers + repair_timing -setup) on a copy of a completed run_id.",
+            "parameters": {
+                "type": "object",
+                "properties": {"run_id": {"type": "string"}},
+                "required": ["run_id"],
             },
         },
     },
@@ -298,4 +324,10 @@ def dispatch_tool(
             state_dir=state_dir,
             orfs_flow=orfs_flow,
         )
+    if name == "get_run_digest":
+        rid = _check_run_id(args["run_id"])
+        return build_run_digest("nangate45", "gcd", rid, orfs_flow=orfs_flow, include_sta_paths=True)
+    if name == "run_setup_eco":
+        rid = _check_run_id(args["run_id"])
+        return _run_setup_eco(run_id=rid, orfs_flow=orfs_flow, state_dir=state_dir)
     raise ValueError(f"Unknown or disallowed tool: {name!r}")
