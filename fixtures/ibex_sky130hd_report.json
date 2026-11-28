@@ -1,0 +1,14 @@
+{
+  "finish__timing__setup__ws": -1.425,
+  "finish__timing__setup__tns": -142.8,
+  "finish__timing__hold__ws": 0.112,
+  "finish__timing__hold__tns": 0.0,
+  "finish__timing__fmax": 87500000.0,
+  "finish__design__core__area": 248120.5,
+  "finish__design__die__area": 265000.0,
+  "finish__design__instance__area": 134510.2,
+  "finish__design__instance__utilization": 0.5421,
+  "finish__power__total": 0.01842,
+  "finish__timing__drv__setup_violation_count": 318,
+  "finish__flow__errors__count": 0
+}
