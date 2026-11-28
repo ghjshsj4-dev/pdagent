@@ -94,9 +94,9 @@ HTML_PAGE = r"""<!doctype html>
     <div class="col-body" id="chatLog"></div>
     <div style="padding:10px;border-top:1px solid var(--border);">
       <div class="chips">
-        <span class="chip" onclick="quickDiagnose()">What's wrong with my design?</span>
-        <span class="chip" onclick="requestLiveEco()">Fix critical path (Live ECO)</span>
-        <span class="chip" onclick="setPrompt('List all completed runs and compare their Fmax.')">Compare runs</span>
+        <span class="chip" onclick="setPrompt('Diagnose the active run: is the critical path cell-delay or net-delay dominated, and what knob should we tune?')">Diagnose bottleneck</span>
+        <span class="chip" onclick="setPrompt('Goal: maximize Fmax. Based on the active run digest, propose one run_flow experiment with your chosen clock_period_ns and placement knobs.')">Approach A: Max Fmax</span>
+        <span class="chip" onclick="setPrompt('Goal: minimize power and area while safely passing setup timing. Propose one conservative run_flow experiment.')">Approach B: Low Power/Area</span>
       </div>
       <textarea id="promptInput" placeholder="Ask PDAgent anything, or click 'What's wrong with my design?' above..."></textarea>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:7px;">
@@ -469,31 +469,68 @@ async function sendPrompt() {
   const prompt = input.value.trim();
   if (!prompt) return;
   input.value = "";
-  if (/what'?s wrong|critical path/i.test(prompt)) { quickDiagnose(); return; }
-  if (/fix.*(critical|path|timing)|add.*buffer/i.test(prompt)) { requestLiveEco(); return; }
-
   addMsg("user", "Me> " + prompt);
   const btn = document.getElementById("sendBtn");
   btn.disabled = true;
-  setStatus("Agent thinking...");
+  setStatus("LLM agent reasoning...");
   try {
     const r = await fetch("/api/chat", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({prompt}),
+      body: JSON.stringify({prompt, active_run_id: currentRun}),
     });
     const data = await r.json();
-    if (data.error) addMsg("tool", "Error: " + data.error);
-    else {
+    if (data.error) {
+      addMsg("tool", "Error: " + data.error);
+    } else {
       for (const ev of (data.trace || [])) {
-        if (ev.type === "tool") addMsg("tool", `[Tool] ${ev.name}(${JSON.stringify(ev.args)})`);
+        if (ev.type === "tool") {
+          addMsg("tool", `[Tool] ${ev.name}(${JSON.stringify(ev.args)}) -> ${ev.approved ? "OK" : "AWAITING HITL"}`);
+        }
+      }
+      // Highlight critical path visually whenever agent inspects timing/runs
+      if (layoutData && layoutData.critical_path && layoutData.critical_path.length) {
+        showPath = true;
+        highlightCells = new Set(layoutData.critical_path.map(p => p.instance).filter(Boolean));
+        zoomToPoints(layoutData.critical_path);
       }
       if (data.final_response) addMsg("", "Agent> " + data.final_response);
+      if (data.pending_run) renderProposedFlowCard(data.pending_run);
     }
   } finally {
     btn.disabled = false;
     setStatus("Ready");
   }
+}
+
+function renderProposedFlowCard(args) {
+  const card = document.createElement("div");
+  card.className = "msg hitl";
+  card.innerHTML = `<strong>HITL Approval: Agent Proposed OpenROAD Run</strong><br/><code>run_flow(${JSON.stringify(args)})</code><div style="display:flex;gap:8px;margin-top:8px;"><button class="approve">Approve &amp; Run OpenROAD (~35s)</button><button class="reject">Reject</button></div>`;
+  const [okBtn, noBtn] = card.querySelectorAll("button");
+  okBtn.onclick = async () => {
+    okBtn.disabled = noBtn.disabled = true;
+    setStatus("Running OpenROAD (~35s)...");
+    const r = await fetch("/api/approve_run", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(args),
+    });
+    const res = await r.json();
+    if (res.error) addMsg("tool", "Run failed: " + res.error);
+    else {
+      addMsg("tool", `Completed ${res.run_id} | valid=${res.valid} | WNS=${res.metrics?.worst_slack_ns} ns | Fmax=${res.metrics?.fmax_mhz} MHz`);
+      await refreshRuns(res.run_id);
+      if (layoutData && layoutData.critical_path) {
+        showPath = true;
+        highlightCells = new Set(layoutData.critical_path.map(p => p.instance).filter(Boolean));
+        zoomToPoints(layoutData.critical_path);
+      }
+    }
+    setStatus("Ready");
+  };
+  noBtn.onclick = () => { okBtn.disabled = noBtn.disabled = true; addMsg("tool", "Rejected proposed run_flow."); };
+  document.getElementById("chatLog").appendChild(card);
 }
 
 refreshRuns("smoke_01");
@@ -613,12 +650,24 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
         if self.path == "/api/chat":
             prompt = str(body.get("prompt", "")).strip()
+            active_run = str(body.get("active_run_id") or "smoke_01")
             if not prompt:
                 self._send_json({"error": "Prompt required"}, 400)
                 return
+            pending: dict[str, Any] = {}
+            def ui_hitl(tool_name: str, args: dict[str, Any]) -> bool:
+                if tool_name == "run_flow" and not pending:
+                    pending["args"] = args
+                return False
             try:
-                res = run_agent(user_prompt=prompt, max_steps=6, hitl_fn=lambda _n, _a: False)
-                self._send_json({"final_response": res["final_response"], "trace": res["trace"]})
+                dig = build_run_digest("nangate45", "gcd", active_run, include_sta_paths=True)
+                enriched = f"Active run in UI: {active_run}\nRun Digest: {json.dumps(dig)}\n\nUser request: {prompt}"
+                res = run_agent(user_prompt=enriched, max_steps=6, hitl_fn=ui_hitl)
+                self._send_json({
+                    "final_response": res["final_response"],
+                    "trace": res["trace"],
+                    "pending_run": pending.get("args"),
+                })
             except Exception as exc:
                 self._send_json({"error": str(exc)}, 500)
             return
