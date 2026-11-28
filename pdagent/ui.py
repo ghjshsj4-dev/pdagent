@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import time
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -496,11 +497,48 @@ async function sendPrompt() {
       }
       if (data.final_response) addMsg("", "Agent> " + data.final_response);
       if (data.pending_run) renderProposedFlowCard(data.pending_run);
+      if (data.pending_eco) renderProposedEcoCard(data.pending_eco);
     }
   } finally {
     btn.disabled = false;
     setStatus("Ready");
   }
+}
+
+
+function renderProposedEcoCard(args) {
+  const card = document.createElement("div");
+  card.className = "msg hitl";
+  card.innerHTML = `<strong>HITL Approval: Agent Proposed Live Setup ECO</strong><br/><code>run_setup_eco(${JSON.stringify(args)})</code><div style="display:flex;gap:8px;margin-top:8px;"><button class="approve">Approve &amp; Run Live ECO</button><button class="reject">Reject</button></div>`;
+  const [okBtn, noBtn] = card.querySelectorAll("button");
+  okBtn.onclick = async () => {
+    okBtn.disabled = noBtn.disabled = true;
+    setStatus("Running live OpenROAD ECO...");
+    const r = await fetch("/api/live_eco", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(args),
+    });
+    const res = await r.json();
+    if (res.error) addMsg("tool", "ECO failed: " + res.error);
+    else {
+      layoutData = {
+        run_id: res.run_id,
+        die_um: res.die_um,
+        cell_count: res.cells.length,
+        cells: res.cells,
+        worst_slack_ns: res.after_slack_ns,
+        critical_path: res.after_path || res.before_path,
+      };
+      ecoAddedSet = new Set([...(res.added_cells || []).map(c => c.name), ...(res.resized_cells || []).map(c => c.name)]);
+      showPath = true;
+      drawLayout();
+      addMsg("", `Agent> ECO complete: slack ${res.before_slack_ns} -> ${res.after_slack_ns} ns (+${res.added_cells.length} buffers, ${res.resized_cells.length} resized).`);
+    }
+    setStatus("Live Stream Connected");
+  };
+  noBtn.onclick = () => { okBtn.disabled = noBtn.disabled = true; addMsg("tool", "Rejected proposed run_setup_eco."); };
+  document.getElementById("chatLog").appendChild(card);
 }
 
 function renderProposedFlowCard(args) {
@@ -533,7 +571,44 @@ function renderProposedFlowCard(args) {
   document.getElementById("chatLog").appendChild(card);
 }
 
+function startLiveEventStream() {
+  const es = new EventSource("/api/events");
+  es.onopen = () => setStatus("Live Stream Connected");
+  es.onmessage = async (msg) => {
+    try {
+      const ev = JSON.parse(msg.data);
+      const t = ev.event_type || "event";
+      if (t === "agent_started") {
+        addMsg("tool", `[LIVE CLI/UI] Agent started: ${ev.prompt || ""}`);
+      } else if (t === "rag_retrieval") {
+        addMsg("tool", `[LIVE RAG] query="${ev.query}" -> ${(ev.doc_ids || []).join(", ")}`);
+      } else if (t === "policy_decision") {
+        addMsg("tool", `[LIVE POLICY] ${ev.tool} (${ev.tier}) -> ${ev.decision}: ${ev.reason}`);
+      } else if (t === "agent_tool_call") {
+        addMsg("tool", `[LIVE TOOL] step=${ev.step} ${ev.tool}(${JSON.stringify(ev.args || {})}) approved=${ev.approved}`);
+      } else if (t === "run_started") {
+        setStatus("Running OpenROAD: " + ev.run_id);
+        addMsg("tool", `[LIVE ORFS] Started ${ev.run_id} params=${JSON.stringify(ev.params || {})}`);
+      } else if (t === "run_completed") {
+        setStatus("Completed: " + ev.run_id);
+        addMsg("tool", `[LIVE ORFS] Finished ${ev.run_id} | valid=${ev.valid} | WNS=${ev.worst_slack_ns} ns`);
+        await refreshRuns(ev.run_id);
+        if (layoutData && layoutData.critical_path) {
+          showPath = true;
+          highlightCells = new Set(layoutData.critical_path.map(p => p.instance).filter(Boolean));
+          zoomToPoints(layoutData.critical_path);
+        }
+      } else if (t === "live_eco") {
+        addMsg("tool", `[LIVE ECO] ${ev.run_id} | slack ${ev.before_slack_ns} -> ${ev.after_slack_ns} ns | +${ev.added_count} bufs`);
+      } else if (t === "agent_finished") {
+        setStatus("Live Stream Connected");
+      }
+    } catch (_) {}
+  };
+}
+
 refreshRuns("smoke_01");
+startLiveEventStream();
 </script>
 </body>
 </html>
@@ -578,6 +653,33 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+
+        if parsed.path == "/api/events":
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            log_path = DEFAULT_STATE_DIR / "runs.jsonl"
+            pos = log_path.stat().st_size if log_path.exists() else 0
+            try:
+                while True:
+                    if log_path.exists():
+                        size = log_path.stat().st_size
+                        if size < pos:
+                            pos = 0
+                        if size > pos:
+                            with log_path.open("r", encoding="utf-8") as f:
+                                f.seek(pos)
+                                for line in f:
+                                    line = line.strip()
+                                    if line:
+                                        self.wfile.write(f"data: {line}\n\n".encode("utf-8"))
+                                pos = f.tell()
+                            self.wfile.flush()
+                    time.sleep(0.5)
+            except (BrokenPipeError, ConnectionResetError):
+                return
 
         if parsed.path == "/api/runs":
             self._send_json({"runs": _list_available_runs()})
@@ -656,8 +758,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 return
             pending: dict[str, Any] = {}
             def ui_hitl(tool_name: str, args: dict[str, Any]) -> bool:
-                if tool_name == "run_flow" and not pending:
-                    pending["args"] = args
+                if tool_name == "run_flow" and "run" not in pending:
+                    pending["run"] = args
+                elif tool_name == "run_setup_eco" and "eco" not in pending:
+                    pending["eco"] = args
                 return False
             try:
                 dig = build_run_digest("nangate45", "gcd", active_run, include_sta_paths=True)
@@ -666,7 +770,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 self._send_json({
                     "final_response": res["final_response"],
                     "trace": res["trace"],
-                    "pending_run": pending.get("args"),
+                    "pending_run": pending.get("run"),
+                    "pending_eco": pending.get("eco"),
                 })
             except Exception as exc:
                 self._send_json({"error": str(exc)}, 500)
