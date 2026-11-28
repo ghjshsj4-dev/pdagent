@@ -51,10 +51,18 @@ def openroad_lock(state_dir: Path = DEFAULT_STATE_DIR) -> Iterator[None]:
 
 
 def _load_orfs_env(orfs_flow: Path = DEFAULT_ORFS_FLOW) -> dict[str, str]:
-    """Source ../env.sh from flow/ and return the resulting environment dictionary."""
+    """Source ../env.sh from flow/ using clean system PATH (stripping active venv)."""
+    clean_env = dict(os.environ)
+    venv_dir = clean_env.pop("VIRTUAL_ENV", None)
+    if venv_dir and "PATH" in clean_env:
+        venv_bin = str(Path(venv_dir) / "bin")
+        clean_env["PATH"] = os.pathsep.join(
+            part for part in clean_env["PATH"].split(os.pathsep) if part != venv_bin
+        )
     proc = subprocess.run(
         ["/bin/bash", "-c", "source ../env.sh >/dev/null 2>&1 && env -0"],
         cwd=str(orfs_flow),
+        env=clean_env,
         capture_output=True,
         shell=False,
         check=True,
