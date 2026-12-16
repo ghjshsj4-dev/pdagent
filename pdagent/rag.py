@@ -17,7 +17,7 @@ from typing import Any
 from pdagent.state import DEFAULT_STATE_DIR, append_event
 
 DEFAULT_KNOWLEDGE_DIR = Path("knowledge")
-_TOKEN_RE = re.compile(r"[a-z0-9_]+")
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
 def _tokenize(text: str) -> list[str]:

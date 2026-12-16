@@ -95,6 +95,7 @@ def load_json_metrics(json_path: Path, target_clock: str = "core_clock") -> dict
         "drv_max_cap": max_cap,
         "drv_max_fanout": max_fanout,
         "drv_total": drv_total,
+        "drc_errors": _to_int(raw.get("detailedroute__route__drc_errors")),
         "flow_errors": _to_int(raw.get("finish__flow__errors__count")),
         "timing_passed": timing_passed,
     }
@@ -116,8 +117,13 @@ def evaluate_validity(status: str, metrics: dict[str, Any]) -> dict[str, Any]:
     elif hs < 0.0:
         reasons.append(f"hold_violation({hs})")
     drv = metrics.get("drv_total")
-    if drv is not None and drv > 0:
+    if drv is None:
+        reasons.append("missing_drv_counts")
+    elif drv > 0:
         reasons.append(f"drv_violations({drv})")
+    drc = metrics.get("drc_errors")
+    if drc is not None and drc > 0:
+        reasons.append(f"drc_violations({drc})")
     errs = metrics.get("flow_errors")
     if errs is not None and errs > 0:
         reasons.append(f"flow_errors({errs})")
@@ -194,12 +200,13 @@ def query_opensta_timing(
                 slack_s = _to_float(top.get("slack"))
                 arr_s = _to_float(top.get("data_arrival_time"))
                 req_s = _to_float(top.get("required_time"))
-                pts = top.get("points") or top.get("path") or []
+                pts = top.get("source_path") or top.get("points") or top.get("path") or []
+                unique_insts = {pt.get("instance") for pt in pts if pt.get("instance")}
                 result["worst_path_slack_ns"] = round(slack_s * 1e9, 6) if slack_s is not None else None
                 result["worst_path_arrival_ns"] = round(arr_s * 1e9, 6) if arr_s is not None else None
                 result["worst_path_required_ns"] = round(req_s * 1e9, 6) if req_s is not None else None
-                result["worst_path_endpoint"] = pts[-1].get("pin") if pts else None
-                result["worst_path_depth"] = len(pts) if pts else None
+                result["worst_path_endpoint"] = top.get("endpoint") or (pts[-1].get("pin") if pts else None)
+                result["worst_path_depth"] = len(unique_insts) if unique_insts else (len(pts) if pts else None)
         except json.JSONDecodeError:
             pass
 
@@ -271,6 +278,14 @@ def collect_run_metrics(
             metrics["sta_delta_ns"] = delta
             metrics["sta_consistent"] = delta <= 0.006
 
+    if metrics.get("drc_errors") is None:
+        route_json = log_dir / "5_2_route.json"
+        if route_json.exists():
+            try:
+                r_raw = json.loads(route_json.read_text(encoding="utf-8"))
+                metrics["drc_errors"] = _to_int(r_raw.get("detailedroute__route__drc_errors"))
+            except json.JSONDecodeError:
+                pass
     webp_files = sorted(str(p) for p in rep_dir.glob("*.webp")) if rep_dir.exists() else []
     metrics["webp_count"] = len(webp_files)
     return metrics

@@ -49,7 +49,7 @@ class TestAgent(unittest.TestCase):
                 llm_fn=fake_llm,
                 hitl_fn=lambda _name, _args: False,
             )
-            self.assertIn("declined", live["final_response"])
+            self.assertIn("Paused for human approval", live["final_response"])
             self.assertTrue(trace_file.exists())
 
             # 2) Replay mode: replays BOTH LLM and tool outputs without calling LLM or tools

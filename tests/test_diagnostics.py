@@ -31,5 +31,20 @@ class TestDiagnostics(unittest.TestCase):
         self.assertEqual(estimate_target_period(0.25, -0.16, "reg2reg", 0.20), 0.41)
 
 
+
+    def test_real_opensta_gcd_paths_fixture(self) -> None:
+        import json
+        from pathlib import Path
+        fixture = Path(__file__).resolve().parent.parent / "fixtures" / "gcd_paths.json"
+        data = json.loads(fixture.read_text(encoding="utf-8"))
+        out = analyze_sta_checks_payload(data)
+        self.assertEqual(len(out["top_paths"]), 5)
+        first = out["top_paths"][0]
+        self.assertEqual(first["path_class"], "reg2reg")
+        self.assertLess(first["slack_ns"], 0.0)
+        self.assertGreater(first["cell_delay_pct"], 0.0)
+        self.assertGreater(first["manhattan_um"], 0.0)
+        self.assertLess(first["logic_depth"], len(data["checks"][0]["source_path"]))
+
 if __name__ == "__main__":
     unittest.main()

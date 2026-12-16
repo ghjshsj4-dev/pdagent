@@ -153,7 +153,7 @@ def run_agent(
                 "name": fn_name,
                 "content": json.dumps(tool_output),
             })
-            if not approved and not is_replay:
+            if not approved:
                 final_text = f"Paused for human approval before executing {fn_name}({json.dumps(args)})."
                 break
         if final_text:

@@ -56,13 +56,15 @@ def analyze_sta_checks_payload(payload: dict[str, Any]) -> dict[str, Any]:
     class_counts: dict[str, int] = {"reg2reg": 0, "in2reg": 0, "reg2out": 0, "in2out": 0}
 
     for chk in checks[:5]:
-        pts = chk.get("points") or chk.get("path") or []
+        pts = chk.get("source_path") or chk.get("points") or chk.get("path") or []
         if not pts:
             continue
 
         start_pt, end_pt = pts[0], pts[-1]
-        start_is_port = (start_pt.get("instance") or "") == ""
-        end_is_port = (end_pt.get("instance") or "") == ""
+        src_clk = str(chk.get("source_clock") or "").lower()
+        tgt_clk = str(chk.get("target_clock") or "").lower()
+        start_is_port = (start_pt.get("instance") or "") == "" or src_clk.startswith("vclk")
+        end_is_port = (end_pt.get("instance") or "") == "" or tgt_clk.startswith("vclk")
         if start_is_port and end_is_port:
             pclass = "in2out"
         elif start_is_port:
@@ -112,7 +114,7 @@ def analyze_sta_checks_payload(payload: dict[str, Any]) -> dict[str, Any]:
             "slack_ns": round(slack_s * 1e9, 4) if slack_s is not None else None,
             "arrival_ns": round(arr_s * 1e9, 4) if arr_s is not None else None,
             "required_ns": round(req_s * 1e9, 4) if req_s is not None else None,
-            "logic_depth": len(pts),
+            "logic_depth": len({pt.get("instance") for pt in pts if pt.get("instance")}) or len(pts),
             "cell_delay_ns": round(cell_delay_s * 1e9, 4),
             "net_delay_ns": round(net_delay_s * 1e9, 4),
             "cell_delay_pct": cell_pct,
@@ -203,8 +205,18 @@ def build_run_digest(
     io_delay_pct: float = 0.20,
     orfs_flow: Path = DEFAULT_ORFS_FLOW,
     include_sta_paths: bool = True,
+    cache_dir: Path | None = Path("runs/meta"),
+    force_refresh: bool = False,
 ) -> dict[str, Any]:
-    """Build a compact (~1.5 KB) deterministic engineering Run Digest."""
+    """Build (or load cached) compact (~1.5 KB) deterministic engineering Run Digest."""
+    cache_path = (Path(cache_dir) / variant / "digest.json") if cache_dir is not None else None
+    if cache_path is not None and include_sta_paths and not force_refresh and cache_path.exists():
+        try:
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            if cached.get("platform") == platform and cached.get("design") == design:
+                return cached
+        except (OSError, json.JSONDecodeError):
+            pass
     log_dir = Path(orfs_flow) / "logs" / platform / design / variant
     metrics = collect_run_metrics(platform, design, variant, orfs_flow=orfs_flow, include_sta=False)
     stages = _extract_stage_progression(log_dir)
@@ -243,7 +255,7 @@ def build_run_digest(
 
     t_star = estimate_target_period(clock_period_ns, metrics.get("worst_slack_ns"), dominant_class, io_delay_pct)
 
-    return {
+    digest = {
         "run_id": variant,
         "platform": platform,
         "design": design,
@@ -270,3 +282,12 @@ def build_run_digest(
         "top_paths": top_paths,
         "diagnosis_tags": tags,
     }
+    if cache_path is not None and include_sta_paths:
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache_path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(digest, indent=2) + "\n", encoding="utf-8")
+            tmp.replace(cache_path)
+        except OSError:
+            pass
+    return digest

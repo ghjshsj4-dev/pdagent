@@ -86,7 +86,7 @@ def _parse_slack_and_path(stdout: str, slack_tag: str, json_tag: str) -> tuple[f
             payload = json.loads(jm.group(1))
             checks = payload.get("checks") or []
             if checks:
-                pts = checks[0].get("points") or checks[0].get("path") or []
+                pts = checks[0].get("source_path") or checks[0].get("points") or checks[0].get("path") or []
                 for pt in pts:
                     x, y = _to_float(pt.get("x")), _to_float(pt.get("y"))
                     if x is not None and y is not None:
