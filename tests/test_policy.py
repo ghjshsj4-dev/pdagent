@@ -38,5 +38,23 @@ class TestPolicy(unittest.TestCase):
             self.assertEqual(d_bud.decision, "DENY")
 
 
+
+    def test_non_timing_failure_and_eco_budget(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            pol = PolicyEngine(auto_approve_w1=True, state_dir=Path(tmp))
+            st = SearchState(fail_period_ns=0.25, pass_period_ns=0.70, max_runs=2)
+            knobs = {"core_utilization": 55, "place_density_lb_addon": 0.20, "abc_area": 1}
+            # Non-timing failure (e.g. crash/DRV with slack None) must NOT poison lo
+            st.record_run("r1", 0.55, knobs, valid=False, worst_slack_ns=None, t_star_ns=None)
+            self.assertEqual(st.get_bracket(knobs)[0], 0.25)
+            # Passing at 0.42 then noisy timing fail at 0.43 must NOT invert lo >= hi
+            st.record_run("r2", 0.42, knobs, valid=True, worst_slack_ns=0.005, t_star_ns=0.415)
+            lo, hi = st.get_bracket(knobs)
+            self.assertLess(lo, hi)
+            # Budget exhausted (2/2) must also deny run_setup_eco
+            d_eco = pol.check("run_setup_eco", {"run_id": "r2"}, search_state=st)
+            self.assertEqual(d_eco.decision, "DENY")
+
 if __name__ == "__main__":
     unittest.main()

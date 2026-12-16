@@ -97,12 +97,17 @@ class SearchState:
         full_fp = param_fingerprint({"clock_period_ns": round(clock_period_ns, 4), **norm_knobs})
         self.seen_fingerprints[full_fp] = run_id
 
+        default_knobs = {"core_utilization": 55, "place_density_lb_addon": 0.20, "abc_area": 1}
         kkey = self.knobs_key(norm_knobs)
         lo, hi = self.brackets_by_knobs.get(kkey, [self.fail_period_ns, self.pass_period_ns])
         if valid:
             hi = min(hi, clock_period_ns)
-        else:
-            lo = max(lo, clock_period_ns)
+            if lo >= hi:
+                lo = round(max(0.05, hi - 0.005), 4)
+        elif worst_slack_ns is not None and worst_slack_ns < 0.0:
+            # Only setup-timing failures tighten lo; never invert lo >= hi on noise
+            if clock_period_ns < hi:
+                lo = max(lo, clock_period_ns)
         self.brackets_by_knobs[kkey] = [round(lo, 4), round(hi, 4)]
 
         improved = False
@@ -112,18 +117,23 @@ class SearchState:
             self.best_knobs = dict(norm_knobs)
             improved = True
 
+        t_star_improved = False
         reverted = False
         if t_star_ns is not None:
             if self.best_t_star_ns is None or t_star_ns < self.best_t_star_ns:
+                if valid and (self.best_t_star_ns is None or (self.best_t_star_ns - t_star_ns) > 0.002):
+                    t_star_improved = True
                 self.best_t_star_ns = t_star_ns
-                if norm_knobs != self.best_knobs and valid:
-                    self.best_knobs = dict(norm_knobs)
-            elif norm_knobs != self.best_knobs and (t_star_ns - self.best_t_star_ns) > noise_margin_ns:
+            elif (
+                norm_knobs != self.best_knobs
+                and norm_knobs != default_knobs
+                and (t_star_ns - self.best_t_star_ns) > noise_margin_ns
+            ):
                 reverted = True
                 if norm_knobs not in self.bad_knobs:
                     self.bad_knobs.append(norm_knobs)
 
-        if improved:
+        if improved or t_star_improved:
             self.consecutive_no_progress = 0
         else:
             self.consecutive_no_progress += 1
@@ -167,11 +177,11 @@ class PolicyEngine:
         return res
 
     def _check_write(self, tool_name: str, args: dict[str, Any], st: SearchState | None) -> PolicyDecision:
+        if st is not None and st.runs_used >= st.max_runs:
+            return PolicyDecision("DENY", "W1_SANDBOX_WRITE", f"Run budget exhausted ({st.runs_used}/{st.max_runs}).")
         if tool_name == "run_setup_eco":
             return PolicyDecision("ALLOW" if self.auto_approve_w1 else "NEEDS_APPROVAL", "W1_SANDBOX_WRITE", "Sandboxed setup ECO requires HITL approval.")
         if st is not None:
-            if st.runs_used >= st.max_runs:
-                return PolicyDecision("DENY", "W1_SANDBOX_WRITE", f"Run budget exhausted ({st.runs_used}/{st.max_runs}).")
 
             clk = round(float(args["clock_period_ns"]), 4)
             knobs = {

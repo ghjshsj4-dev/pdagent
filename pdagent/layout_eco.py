@@ -200,14 +200,20 @@ def run_setup_eco(
         'puts "---BEFORE_JSON_START---"',
         "report_checks -path_delay max -format json",
         'puts "---BEFORE_JSON_END---"',
-        # Sandboxed live setup timing ECO (free filler sites first)
+        # Sandboxed what-if global-route setup ECO (apples-to-apples GRT parasitics)
         "catch { remove_fillers }",
-        "catch { set_wire_rc -signal -layer metal3 }",
-        "catch { set_wire_rc -clock -layer metal5 }",
-        "catch { estimate_parasitics -placement }",
-        "catch { repair_timing -setup -setup_margin 0.05 }",
+        f'source "{Path(orfs_flow) / "platforms" / platform / "setRC.tcl"}"'
+        if (Path(orfs_flow) / "platforms" / platform / "setRC.tcl").exists()
+        else "catch { set_wire_rc -signal -layer metal3 }; catch { set_wire_rc -clock -layer metal5 }",
+        "global_route -allow_congestion",
+        "estimate_parasitics -global_routing",
+        'puts "---BEFORE_PL_SLACK_START---"',
+        "report_worst_slack -max",
+        'puts "---BEFORE_PL_SLACK_END---"',
+        'if {[catch {repair_timing -setup -setup_margin 0.01} eco_err]} { puts "---ECO_ERROR_START---$eco_err---ECO_ERROR_END---" }',
         "catch { detailed_placement }",
-        "catch { estimate_parasitics -placement }",
+        "global_route -allow_congestion",
+        "estimate_parasitics -global_routing",
         f'write_db "{eco_odb}"',
         'puts "---AFTER_CELLS_START---"',
         _DUMP_CELLS_TCL,
@@ -236,8 +242,12 @@ def run_setup_eco(
     die, before_cells = _parse_layout_dump(bm.group(1) if bm else "")
     _, after_cells = _parse_layout_dump(am.group(1) if am else "")
 
-    before_slack, before_path = _parse_slack_and_path(proc.stdout, "BEFORE_SLACK", "BEFORE_JSON")
+    before_spef_slack, before_path = _parse_slack_and_path(proc.stdout, "BEFORE_SLACK", "BEFORE_JSON")
+    before_pl_slack, _ = _parse_slack_and_path(proc.stdout, "BEFORE_PL_SLACK", "BEFORE_PL_NONE")
     after_slack, after_path = _parse_slack_and_path(proc.stdout, "AFTER_SLACK", "AFTER_JSON")
+    before_slack = before_pl_slack if before_pl_slack is not None else before_spef_slack
+    err_m = re.search(r"---ECO_ERROR_START---(.*?)---ECO_ERROR_END---", proc.stdout, re.DOTALL)
+    eco_error = err_m.group(1).strip() if err_m else None
 
     added = [c for name, c in after_cells.items() if name not in before_cells]
     resized = [
@@ -246,12 +256,18 @@ def run_setup_eco(
         if name in before_cells and before_cells[name]["master"] != c["master"]
     ]
 
+    if eco_error is None and after_slack is None and proc.stderr.strip():
+        eco_error = proc.stderr.strip().splitlines()[-1]
+
     append_event(
         "live_eco",
         {
             "run_id": run_id,
+            "mode": "what_if_global_route_estimate",
+            "before_spef_slack_ns": before_spef_slack,
             "before_slack_ns": before_slack,
             "after_slack_ns": after_slack,
+            "eco_error": eco_error,
             "added_count": len(added),
             "resized_count": len(resized),
             "eco_odb": str(eco_odb),
@@ -260,9 +276,12 @@ def run_setup_eco(
     )
     return {
         "run_id": run_id,
+        "mode": "what_if_global_route_estimate",
         "die_um": die,
+        "before_spef_slack_ns": before_spef_slack,
         "before_slack_ns": before_slack,
         "after_slack_ns": after_slack,
+        "eco_error": eco_error,
         "before_path": before_path,
         "after_path": after_path,
         "cells": list(after_cells.values()),

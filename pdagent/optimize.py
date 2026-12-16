@@ -209,7 +209,7 @@ def run_agent_optimization(
                 **st.best_knobs,
                 "hypothesis": "Policy forced exploitation on best_knobs after 2 runs without improvement.",
                 "evidence": [st.best_run_id or "initial_bracket"],
-                "predicted_wns_ns": 0.004,
+                "predicted_wns_ns": None,
                 "revert_if": "valid==False",
             }
             policy_override = "force_exploit"
