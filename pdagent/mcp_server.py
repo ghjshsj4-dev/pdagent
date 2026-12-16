@@ -9,6 +9,7 @@ Protocol:
 from __future__ import annotations
 
 import json
+import re
 import sys
 from typing import Any
 
@@ -16,6 +17,18 @@ from pdagent.diagnostics import build_run_digest, query_top_paths
 from pdagent.mcp_inspector import ALLOWED_QUERIES, inspect_run, inspect_webp_reports
 
 PROTOCOL_VERSION = "2025-03-26"
+SUPPORTED_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18"}
+_SAFE_IDENT = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+class _UnknownToolError(Exception):
+    pass
+
+
+def _safe_id(val: Any, field: str) -> str:
+    if not isinstance(val, str) or not val or ".." in val or not _SAFE_IDENT.match(val):
+        raise ValueError(f"Invalid or missing {field}: {val!r}")
+    return val
 
 MCP_TOOLS: list[dict[str, Any]] = [
     {
@@ -84,33 +97,42 @@ MCP_TOOLS: list[dict[str, Any]] = [
 
 
 def _call_mcp_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(args, dict):
+        raise ValueError("arguments must be a JSON object")
+    if name not in {"get_run_digest", "get_timing_paths", "get_report_images", "inspect_run"}:
+        raise _UnknownToolError(f"Unknown MCP tool: {name!r}")
+    run_id = _safe_id(args.get("run_id"), "run_id")
+    platform = _safe_id(args.get("platform", "nangate45"), "platform")
+    design = _safe_id(args.get("design", "gcd"), "design")
+
     if name == "get_run_digest":
         return build_run_digest(
-            platform=args.get("platform", "nangate45"),
-            design=args.get("design", "gcd"),
-            variant=args["run_id"],
+            platform=platform,
+            design=design,
+            variant=run_id,
             clock_period_ns=args.get("clock_period_ns"),
             include_sta_paths=bool(args.get("include_sta_paths", True)),
         )
     if name == "get_timing_paths":
+        count = int(args.get("group_path_count", 5))
+        if not (1 <= count <= 20):
+            raise ValueError("group_path_count must be between 1 and 20")
         return query_top_paths(
-            platform=args.get("platform", "nangate45"),
-            design=args.get("design", "gcd"),
-            variant=args["run_id"],
-            group_path_count=int(args.get("group_path_count", 5)),
+            platform=platform,
+            design=design,
+            variant=run_id,
+            group_path_count=count,
         )
     if name == "get_report_images":
         return {
-            "run_id": args["run_id"],
+            "run_id": run_id,
             "images": inspect_webp_reports(
-                run_id=args["run_id"],
-                platform=args.get("platform", "nangate45"),
-                design=args.get("design", "gcd"),
+                run_id=run_id,
+                platform=platform,
+                design=design,
             ),
         }
-    if name == "inspect_run":
-        return inspect_run(run_id=args["run_id"], queries=args.get("queries"))
-    raise KeyError(f"Unknown MCP tool: {name!r}")
+    return inspect_run(run_id=run_id, queries=args.get("queries"))
 
 
 def handle_request(req: dict[str, Any]) -> dict[str, Any] | None:
@@ -123,13 +145,15 @@ def handle_request(req: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
     if method == "initialize":
+        req_ver = params.get("protocolVersion")
+        ver = req_ver if req_ver in SUPPORTED_VERSIONS else PROTOCOL_VERSION
         return {
             "jsonrpc": "2.0",
             "id": req_id,
             "result": {
-                "protocolVersion": PROTOCOL_VERSION,
+                "protocolVersion": ver,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "pdagent-mcp", "version": "0.2.0"},
+                "serverInfo": {"name": "pdagent-mcp", "version": "0.4.0"},
             },
         }
     if method == "ping":
@@ -149,8 +173,10 @@ def handle_request(req: dict[str, Any]) -> dict[str, Any] | None:
                     "isError": False,
                 },
             }
-        except KeyError as exc:
+        except _UnknownToolError as exc:
             return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": str(exc)}}
+        except ValueError as exc:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}}
         except Exception as exc:
             return {
                 "jsonrpc": "2.0",

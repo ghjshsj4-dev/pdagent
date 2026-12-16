@@ -45,5 +45,15 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(responses[3]["error"]["code"], -32601)
 
 
+
+    def test_invalid_params_and_path_traversal_rejected(self) -> None:
+        from pdagent.mcp_server import handle_request
+        r1 = handle_request({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "get_run_digest", "arguments": {}}})
+        self.assertEqual(r1["error"]["code"], -32602)
+        r2 = handle_request({"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "get_run_digest", "arguments": {"run_id": "../../etc/passwd"}}})
+        self.assertEqual(r2["error"]["code"], -32602)
+        r3 = handle_request({"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "nope", "arguments": {}}})
+        self.assertEqual(r3["error"]["code"], -32601)
+
 if __name__ == "__main__":
     unittest.main()

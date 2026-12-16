@@ -374,7 +374,7 @@ function requestLiveEco() {
   addMsg("user", "Me> Can you fix the critical path?");
   const card = document.createElement("div");
   card.className = "msg hitl";
-  card.innerHTML = `<strong>HITL Approval Required (Live OpenROAD ECO)</strong><br/>Run sandboxed <code>remove_fillers + repair_timing -setup + detailed_placement</code> on a copy of <code>${currentRun}</code>?<div style="display:flex;gap:8px;margin-top:8px;"><button class="approve">Approve &amp; Fix Live</button><button class="reject">Reject</button></div>`;
+  card.innerHTML = `<strong>HITL Approval Required (Live OpenROAD ECO)</strong><br/>Run sandboxed <code>remove_fillers + repair_timing -setup + detailed_placement</code> on a copy of <code>${currentRun}</code>?<div style="display:flex;gap:8px;margin-top:8px;"><button class="approve">Run What-If ECO Estimate</button><button class="reject">Reject</button></div>`;
   const [okBtn, noBtn] = card.querySelectorAll("button");
   okBtn.onclick = async () => {
     okBtn.disabled = noBtn.disabled = true;
@@ -667,13 +667,17 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                         if size < pos:
                             pos = 0
                         if size > pos:
-                            with log_path.open("r", encoding="utf-8") as f:
+                            with log_path.open("rb") as f:
                                 f.seek(pos)
-                                for line in f:
-                                    line = line.strip()
-                                    if line:
-                                        self.wfile.write(f"data: {line}\n\n".encode("utf-8"))
-                                pos = f.tell()
+                                chunk = f.read()
+                            last_nl = chunk.rfind(b"\n")
+                            if last_nl >= 0:
+                                complete = chunk[: last_nl + 1]
+                                pos += len(complete)
+                                for raw_ln in complete.decode("utf-8", errors="replace").splitlines():
+                                    ln = raw_ln.strip()
+                                    if ln:
+                                        self.wfile.write(f"data: {ln}\n\n".encode("utf-8"))
                             self.wfile.flush()
                     time.sleep(0.5)
             except (BrokenPipeError, ConnectionResetError):
@@ -732,6 +736,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if ctype != "application/json":
+            self._send_json({"error": "Content-Type must be application/json"}, 415)
+            return
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length).decode("utf-8") if length else "{}"
         try:
@@ -794,7 +802,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Launch PDAgent interactive IDE Workbench.")
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
     server = ThreadingHTTPServer((args.host, args.port), WorkbenchHandler)
