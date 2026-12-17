@@ -18,7 +18,7 @@ from pdagent.layout_eco import export_layout_snapshot, run_setup_eco
 from pdagent.mcp_inspector import inspect_webp_reports
 from pdagent.metrics import DEFAULT_ORFS_FLOW
 from pdagent.state import DEFAULT_STATE_DIR, load_design_context
-from pdagent.tools import run_flow
+from pdagent.gateway import PolicyGateway
 
 _SAFE_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 _SAFE_IMG = re.compile(r"^[a-zA-Z0-9_.-]+\.webp$")
@@ -750,10 +750,11 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
         if self.path == "/api/live_eco":
             run_id = str(body.get("run_id", "smoke_01"))
-            try:
-                self._send_json(run_setup_eco(run_id=run_id))
-            except Exception as exc:
-                self._send_json({"error": str(exc)}, 500)
+            gw_res = PolicyGateway().execute(
+                "run_setup_eco", {"run_id": run_id}, caller="ui_live_eco", auto_approve=True
+            )
+            status = 200 if "error" not in gw_res.output else 500
+            self._send_json(gw_res.output, status)
             return
 
         if self.path == "/api/chat":
@@ -784,17 +785,11 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/api/approve_run":
-            try:
-                rec = run_flow(
-                    clock_period_ns=body["clock_period_ns"],
-                    core_utilization=body.get("core_utilization", 55),
-                    place_density_lb_addon=body.get("place_density_lb_addon", 0.20),
-                    abc_area=body.get("abc_area", 1),
-                    tns_end_percent=body.get("tns_end_percent", 100),
-                )
-                self._send_json(rec)
-            except Exception as exc:
-                self._send_json({"error": str(exc)}, 500)
+            gw_res = PolicyGateway().execute(
+                "run_flow", body, caller="ui_approve_run", auto_approve=True
+            )
+            status = 200 if "error" not in gw_res.output else 500
+            self._send_json(gw_res.output, status)
             return
 
         self.send_error(HTTPStatus.NOT_FOUND)

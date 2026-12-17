@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from pdagent.state import DEFAULT_STATE_DIR, append_event, ensure_state_dir
-from pdagent.tools import HITL_REQUIRED_TOOLS, TOOL_SCHEMAS, dispatch_tool
+from pdagent.gateway import PolicyGateway
+from pdagent.tools import TOOL_SCHEMAS
 
 SYSTEM_PROMPT = (
     "You are pdagent, a Physical Design engineering assistant running on OpenROAD-flow-scripts "
@@ -122,16 +123,16 @@ def run_agent(
                 approved = rec["approved"]
                 tool_output = rec["output"]
             else:
-                approved = True
-                if fn_name in HITL_REQUIRED_TOOLS and not auto_approve:
-                    approved = hitl_fn(fn_name, args)
-                if not approved:
-                    tool_output = {"status": "rejected_by_user", "tool": fn_name, "args": args}
-                else:
-                    try:
-                        tool_output = dispatch_tool(fn_name, args, state_dir=state_dir)
-                    except Exception as exc:
-                        tool_output = {"status": "error", "error": str(exc)}
+                gw = PolicyGateway(state_dir=state_dir)
+                gw_res = gw.execute(
+                    fn_name,
+                    args,
+                    caller="agent",
+                    auto_approve=auto_approve,
+                    hitl_fn=hitl_fn,
+                )
+                approved = gw_res.approved
+                tool_output = gw_res.output
 
             trace.append({
                 "type": "tool",
