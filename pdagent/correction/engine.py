@@ -29,11 +29,21 @@ class CorrectionDecision:
     failure_code: str = "UNKNOWN"
 
 
-def classify_failure(stage: str, log_text: str) -> FailureClassification:
-    """Classify real OpenROAD errors from stage logs into actionable failure categories."""
-    m = _ERROR_CODE_RE.search(log_text or "")
-    code = m.group(1) if m else "UNKNOWN"
-    evidence = (log_text or "").strip()[-240:]
+def classify_failure(stage: str, log_text: str, log_dir: str | None = None) -> FailureClassification:
+    """Classify real OpenROAD errors from stage logs (checking real log files before output_tail)."""
+    from pathlib import Path
+    combined = log_text or ""
+    if log_dir and Path(log_dir).is_dir():
+        stage_prefix = {"synth": "1_", "floorplan": "2_", "place": "3_", "cts": "4_", "route": "5_", "finish": "6_"}.get(stage, "")
+        for lf in sorted(Path(log_dir).glob(f"{stage_prefix}*.log")):
+            try:
+                combined = lf.read_text(encoding="utf-8", errors="ignore") + "\n" + combined
+            except OSError:
+                pass
+    codes = _ERROR_CODE_RE.findall(combined)
+    preferred = [c for c in codes if c in ("DPL-0033", "GRT-0118", "PDN-0006", "MPL-0020", "STA-2141")]
+    code = preferred[0] if preferred else (codes[0] if codes else "UNKNOWN")
+    evidence = combined.strip()[-240:]
 
     if code == "DPL-0033":
         upstream = "floorplan" if stage in ("cts", "route", "place") else None
@@ -86,10 +96,11 @@ class CorrectionEngine:
         log_text: str,
         current_params: dict[str, Any] | None = None,
         candidate_fingerprint: str | None = None,
+        log_dir: str | None = None,
     ) -> CorrectionDecision:
         budget = session.mental_model.state["execution_budget"]
         params = dict(current_params or {})
-        fc = classify_failure(stage, log_text)
+        fc = classify_failure(stage, log_text, log_dir=log_dir)
 
         if budget["total_attempts_used"] >= budget["max_total_attempts"]:
             return CorrectionDecision("stop", None, {}, True, "Total attempt budget exhausted.", fc.code)

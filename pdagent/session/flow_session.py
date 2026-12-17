@@ -115,9 +115,10 @@ class FlowSession:
         attempt_id = f"attempt_{attempt_num:03d}"
         branch_id = self.active_branch_id
         session_id = state["session_id"]
-        variant = f"{session_id}_{branch_id}_{attempt_id}_{stage}"
-        input_variant = parent_cp.variant if parent_cp is not None else None
-        use_do_target = parent_cp is not None
+        variant = f"{session_id}_{branch_id}"
+        is_cross_variant = parent_cp is not None and parent_cp.variant != variant
+        input_variant = parent_cp.variant if is_cross_variant else None
+        use_do_target = is_cross_variant
 
         state["stages"][stage]["status"] = "running"
         state["stages"][stage]["last_attempt_id"] = attempt_id

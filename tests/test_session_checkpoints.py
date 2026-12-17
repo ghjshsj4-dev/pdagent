@@ -49,7 +49,7 @@ class TestSessionAndCheckpoints(unittest.TestCase):
                 self.assertEqual(cp1.checkpoint_id, "cp_001_synth")
 
                 res2, cp2 = session.run_stage(stage="floorplan", params={"CORE_UTILIZATION": 60})
-                self.assertEqual(res2.input_variant, cp1.variant)
+                self.assertIsNone(res2.input_variant)
                 self.assertEqual(cp2.parent_checkpoint_id, cp1.checkpoint_id)
 
                 # Roll back to synth without destroying cp2.
@@ -61,6 +61,7 @@ class TestSessionAndCheckpoints(unittest.TestCase):
                 res3, cp3 = session.run_stage(stage="floorplan", params={"CORE_UTILIZATION": 50})
                 self.assertEqual(cp3.checkpoint_id, "cp_003_floorplan")
                 self.assertEqual(cp3.branch_id, "branch_002")
+                self.assertEqual(res3.input_variant, cp1.variant)
                 self.assertNotEqual(cp2.odb_sha256, cp3.odb_sha256)
 
                 # Old checkpoint cp2 still exists and passes integrity check.
