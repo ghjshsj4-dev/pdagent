@@ -19,6 +19,9 @@ from pdagent.mcp_inspector import inspect_webp_reports
 from pdagent.metrics import DEFAULT_ORFS_FLOW
 from pdagent.state import DEFAULT_STATE_DIR, load_design_context
 from pdagent.gateway import PolicyGateway
+from pdagent.workbench_v09 import WorkbenchV09Controller
+
+_V09_CTRL = WorkbenchV09Controller()
 
 _SAFE_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 _SAFE_IMG = re.compile(r"^[a-zA-Z0-9_.-]+\.webp$")
@@ -28,7 +31,7 @@ HTML_PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>PDAgent v0.8 — Physical Design IDE Workbench</title>
+<title>PDAgent v0.9 — Physical Design IDE Workbench</title>
 <style>
   :root {
     --bg: #0a0c10; --panel: #13161f; --card: #1b202d; --border: #283042;
@@ -82,12 +85,28 @@ HTML_PAGE = r"""<!doctype html>
 </head>
 <body>
 <header>
-  <h1>PDAgent v0.8 · Interactive Physical Design Workbench</h1>
+  <h1>PDAgent v0.9 · Stage-by-Stage Agentic Workbench</h1>
   <div style="display:flex;gap:8px;align-items:center;">
     <select id="designSelect" onchange="refreshRuns()" style="padding:4px 8px;border-radius:6px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;"><option value="gcd">gcd · nangate45</option><option value="aes">aes · nangate45</option></select>
     <span class="badge" id="statusBadge">Ready</span>
   </div>
 </header>
+<div id="v09-bar" style="background:#0f172a;border-bottom:1px solid #1e293b;padding:8px 14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px;">
+  <span style="color:#94a3b8;font-weight:600;">STAGE PIPELINE:</span>
+  <div id="v09-stages" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+  <label style="color:#94a3b8;margin-left:8px;">FP Util%
+    <input id="v09-util" type="number" value="55" min="10" max="85" style="width:52px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 4px;" />
+  </label>
+  <span id="v09-branch" style="color:#38bdf8;font-family:monospace;"></span>
+  <div id="v09-corr" style="display:none;width:100%;background:#451a03;border:1px solid #f59e0b;color:#fde68a;padding:6px 10px;border-radius:6px;margin-top:4px;"></div>
+  <div style="width:100%;display:flex;gap:6px;align-items:center;margin-top:4px;">
+    <span style="color:#34d399;font-weight:600;font-family:monospace;">OR Tcl (READ_ONLY):</span>
+    <input id="v09-tcl-in" type="text" placeholder="report_wns | report_tns | report_design_area | report_checks" value="report_wns" style="flex:1;background:#020617;color:#a7f3d0;border:1px solid #334155;border-radius:4px;padding:4px 8px;font-family:monospace;font-size:12px;" />
+    <button onclick="runV09Tcl()" style="background:#059669;color:#fff;border:none;border-radius:4px;padding:4px 10px;cursor:pointer;font-size:12px;">Inspect</button>
+    <span id="v09-shell-meta" style="color:#94a3b8;font-family:monospace;font-size:11px;"></span>
+  </div>
+  <pre id="v09-tcl-out" style="display:none;width:100%;max-height:110px;overflow:auto;background:#020617;color:#cbd5e1;border:1px solid #1e293b;border-radius:4px;padding:6px 8px;margin:2px 0 0;font-size:11px;"></pre>
+</div>
 <div class="grid">
   <!-- LEFT: PROMPT + AGENT DEBUGGER -->
   <div class="col">
@@ -611,6 +630,74 @@ function startLiveEventStream() {
 refreshRuns("smoke_01");
 startLiveEventStream();
 </script>
+<script>
+async function refreshV09Pipeline() {
+  const d = typeof currentDesign === "function" ? currentDesign() : "gcd";
+  const r = await fetch("/api/v09/state?design=" + encodeURIComponent(d));
+  const data = await r.json();
+  const wrap = document.getElementById("v09-stages");
+  if (!wrap) return;
+  document.getElementById("v09-branch").textContent = "Branch: " + (data.active_branch?.branch_id || "branch_001");
+  const sh = data.shell || {};
+  document.getElementById("v09-shell-meta").textContent = (sh.loaded_checkpoint_id || "no-cp") + (sh.is_stale ? " [STALE]" : "");
+  const colors = {passed:"#15803d", running:"#b45309", failed:"#b91c1c", not_started:"#1e293b"};
+  wrap.innerHTML = (data.stage_order || []).map(st => {
+    const info = (data.stages || {})[st] || {};
+    const bg = colors[info.status] || "#1e293b";
+    const cp = info.accepted_checkpoint_id ? " ✓" : "";
+    return `<button onclick="runV09Stage('${st}')" style="background:${bg};color:#f8fafc;border:1px solid #334155;border-radius:5px;padding:3px 9px;cursor:pointer;font-size:11px;font-weight:600;">${st.toUpperCase()}${cp}</button>`;
+  }).join("");
+}
+async function runV09Stage(stage) {
+  const d = typeof currentDesign === "function" ? currentDesign() : "gcd";
+  const params = stage === "floorplan" ? {CORE_UTILIZATION: Number(document.getElementById("v09-util").value || 55), CORE_MARGIN: 4} : {};
+  const corrBox = document.getElementById("v09-corr");
+  corrBox.style.display = "none";
+  const r = await fetch("/api/v09/stage", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({design: d, stage, params}),
+  });
+  const data = await r.json();
+  if (!data.ok && data.correction) {
+    const c = data.correction;
+    const synthCp = data.state?.stages?.synth?.accepted_checkpoint_id || "";
+    const btn = (c.action === "global_rollback" && synthCp)
+      ? ` <button onclick="runV09Rollback('${synthCp}', '${c.failure_code}', ${c.suggested_params?.CORE_UTILIZATION || 50})" style="background:#d97706;color:#fff;border:none;border-radius:4px;padding:2px 8px;cursor:pointer;margin-left:8px;">Approve Rollback (${c.suggested_params?.CORE_UTILIZATION || 50}% util)</button>`
+      : "";
+    corrBox.innerHTML = `<b>Correction [${c.failure_code}]:</b> ${c.reason}${btn}`;
+    corrBox.style.display = "block";
+  } else if (!data.ok && data.error) {
+    corrBox.textContent = "Stage error: " + data.error;
+    corrBox.style.display = "block";
+  }
+  await refreshV09Pipeline();
+}
+async function runV09Rollback(cpId, code, newUtil) {
+  const d = typeof currentDesign === "function" ? currentDesign() : "gcd";
+  document.getElementById("v09-util").value = newUtil;
+  await fetch("/api/v09/rollback", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({design: d, checkpoint_id: cpId, reason: "Approved rollback after " + code}),
+  });
+  document.getElementById("v09-corr").style.display = "none";
+  await refreshV09Pipeline();
+}
+async function runV09Tcl() {
+  const d = typeof currentDesign === "function" ? currentDesign() : "gcd";
+  const cmd = document.getElementById("v09-tcl-in").value;
+  const out = document.getElementById("v09-tcl-out");
+  out.style.display = "block";
+  out.textContent = "Running " + cmd + "...";
+  const r = await fetch("/api/v09/tcl", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({design: d, command: cmd}),
+  });
+  const data = await r.json();
+  out.textContent = data.ok ? (data.result.stdout || "(ok, empty output)") : ("ERROR: " + (data.error || data.result?.error));
+  await refreshV09Pipeline();
+}
+setTimeout(refreshV09Pipeline, 300);
+</script>
 </body>
 </html>
 """
@@ -729,6 +816,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
 
+        if parsed.path == "/api/v09/state":
+            self._send_json(_V09_CTRL.get_state(design=design))
+            return
+
         if parsed.path == "/api/digest":
             run_id = (qs.get("run_id") or [""])[0]
             if not _SAFE_ID.match(run_id):
@@ -754,6 +845,29 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             body = json.loads(raw)
         except json.JSONDecodeError:
             self._send_json({"error": "Invalid JSON"}, 400)
+            return
+
+        if self.path == "/api/v09/stage":
+            self._send_json(_V09_CTRL.run_stage(
+                stage=str(body.get("stage", "")),
+                design=str(body.get("design", "gcd")),
+                params=body.get("params") or {},
+            ))
+            return
+
+        if self.path == "/api/v09/rollback":
+            self._send_json(_V09_CTRL.rollback(
+                checkpoint_id=str(body.get("checkpoint_id", "")),
+                reason=str(body.get("reason", "UI rollback")),
+                design=str(body.get("design", "gcd")),
+            ))
+            return
+
+        if self.path == "/api/v09/tcl":
+            self._send_json(_V09_CTRL.tcl_query(
+                command=str(body.get("command", "")),
+                design=str(body.get("design", "gcd")),
+            ))
             return
 
         if self.path == "/api/live_eco":
