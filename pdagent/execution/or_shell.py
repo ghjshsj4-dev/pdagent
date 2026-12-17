@@ -235,7 +235,12 @@ class OpenROADShell:
             raise ValueError(f"Checkpoint {checkpoint.checkpoint_id} ODB hash mismatch on disk.")
         self.close()
         self.start()
-        tcl_lines = [f"read_db {{{checkpoint.odb_path}}}"]
+        tcl_lines: list[str] = []
+        lib_dir = Path("/OpenROAD-flow-scripts/flow/platforms") / checkpoint.platform / "lib"
+        if lib_dir.is_dir():
+            for lib_file in sorted(lib_dir.glob("*.lib")):
+                tcl_lines.append(f"read_liberty {{{lib_file}}}")
+        tcl_lines.append(f"read_db {{{checkpoint.odb_path}}}")
         if checkpoint.sdc_path and Path(checkpoint.sdc_path).is_file():
             tcl_lines.append(f"read_sdc {{{checkpoint.sdc_path}}}")
         res = self._exec_internal("\n".join(tcl_lines), timeout_s=timeout_s)
