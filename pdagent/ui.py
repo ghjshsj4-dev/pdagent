@@ -82,9 +82,9 @@ HTML_PAGE = r"""<!doctype html>
 </head>
 <body>
 <header>
-  <h1>PDAgent v0.2 · Interactive Physical Design Workbench</h1>
+  <h1>PDAgent v0.8 · Interactive Physical Design Workbench</h1>
   <div style="display:flex;gap:8px;align-items:center;">
-    <span class="badge">gcd · nangate45</span>
+    <select id="designSelect" onchange="refreshRuns()" style="padding:4px 8px;border-radius:6px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;"><option value="gcd">gcd · nangate45</option><option value="aes">aes · nangate45</option></select>
     <span class="badge" id="statusBadge">Ready</span>
   </div>
 </header>
@@ -317,8 +317,10 @@ function drawLayout() {
   }
 }
 
+function currentDesign() { return document.getElementById("designSelect")?.value || "gcd"; }
+
 async function refreshRuns(selectId) {
-  const r = await fetch("/api/runs");
+  const r = await fetch("/api/runs?design=" + encodeURIComponent(currentDesign()));
   const data = await r.json();
   const sel = document.getElementById("runSelect");
   sel.innerHTML = "";
@@ -342,9 +344,10 @@ async function loadSelectedRun() {
   highlightCells.clear();
   ecoAddedSet.clear();
   setStatus("Loading " + runId + "...");
-  const imgResp = await fetch("/api/images?run_id=" + encodeURIComponent(runId));
-  const layResp = await fetch("/api/layout?run_id=" + encodeURIComponent(runId));
-  const digResp = await fetch("/api/digest?run_id=" + encodeURIComponent(runId));
+  const d = encodeURIComponent(currentDesign());
+  const imgResp = await fetch("/api/images?design=" + d + "&run_id=" + encodeURIComponent(runId));
+  const layResp = await fetch("/api/layout?design=" + d + "&run_id=" + encodeURIComponent(runId));
+  const digResp = await fetch("/api/digest?design=" + d + "&run_id=" + encodeURIComponent(runId));
   layoutData = await layResp.json();
   const imgData = await imgResp.json();
   const dig = await digResp.json();
@@ -427,11 +430,11 @@ function renderImages(runId, images) {
     t.onclick = () => {
       tabs.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
       t.classList.add("active");
-      wrap.innerHTML = `<img src="/api/image?run_id=${encodeURIComponent(runId)}&name=${encodeURIComponent(img.name)}" />`;
+      wrap.innerHTML = `<img src="/api/image?design=${encodeURIComponent(currentDesign())}&run_id=${encodeURIComponent(runId)}&name=${encodeURIComponent(img.name)}" />`;
     };
     tabs.appendChild(t);
   });
-  wrap.innerHTML = `<img src="/api/image?run_id=${encodeURIComponent(runId)}&name=${encodeURIComponent(images[0].name)}" />`;
+  wrap.innerHTML = `<img src="/api/image?design=${encodeURIComponent(currentDesign())}&run_id=${encodeURIComponent(runId)}&name=${encodeURIComponent(images[0].name)}" />`;
 }
 
 function fmt(v, unit = "") { return v === null || v === undefined ? "null" : `${v}${unit}`; }
@@ -476,7 +479,7 @@ async function sendPrompt() {
     const r = await fetch("/api/chat", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({prompt, active_run_id: currentRun}),
+      body: JSON.stringify({prompt, active_run_id: currentRun, design: currentDesign()}),
     });
     const data = await r.json();
     if (data.error) {
@@ -613,17 +616,18 @@ startLiveEventStream();
 """
 
 
-def _list_available_runs() -> list[dict[str, Any]]:
+def _list_available_runs(design: str = "gcd") -> list[dict[str, Any]]:
     ctx = load_design_context(DEFAULT_STATE_DIR)
     runs_map: dict[str, dict[str, Any]] = {}
-    rep_root = DEFAULT_ORFS_FLOW / "reports" / "nangate45" / "gcd"
+    rep_root = DEFAULT_ORFS_FLOW / "reports" / "nangate45" / design
     if rep_root.exists():
         for d in sorted(rep_root.iterdir()):
             if d.is_dir() and _SAFE_ID.match(d.name):
                 runs_map[d.name] = {"run_id": d.name, "worst_slack_ns": None}
     for rid, rec in ctx.items():
-        ws = (rec.get("metrics") or {}).get("worst_slack_ns")
-        runs_map[rid] = {"run_id": rid, "worst_slack_ns": ws}
+        if rec.get("design", "gcd") == design:
+            ws = (rec.get("metrics") or {}).get("worst_slack_ns")
+            runs_map[rid] = {"run_id": rid, "worst_slack_ns": ws}
     return sorted(runs_map.values(), key=lambda x: (x["run_id"] != "smoke_01", x["run_id"]))
 
 
@@ -683,14 +687,18 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 return
 
+        design = (qs.get("design") or ["gcd"])[0]
+        if design not in ("gcd", "aes"):
+            design = "gcd"
+
         if parsed.path == "/api/runs":
-            self._send_json({"runs": _list_available_runs()})
+            self._send_json({"runs": _list_available_runs(design)})
             return
 
         if parsed.path == "/api/layout":
             run_id = (qs.get("run_id") or ["smoke_01"])[0]
             try:
-                self._send_json(export_layout_snapshot(run_id=run_id))
+                self._send_json(export_layout_snapshot(run_id=run_id, design=design))
             except Exception as exc:
                 self._send_json({"error": str(exc)}, 400)
             return
@@ -700,7 +708,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             if not _SAFE_ID.match(run_id):
                 self._send_json({"error": "Invalid run_id"}, 400)
                 return
-            self._send_json({"run_id": run_id, "images": inspect_webp_reports(run_id)})
+            self._send_json({"run_id": run_id, "images": inspect_webp_reports(run_id, design=design)})
             return
 
         if parsed.path == "/api/image":
@@ -709,7 +717,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             if not _SAFE_ID.match(run_id) or not _SAFE_IMG.match(name):
                 self.send_error(HTTPStatus.BAD_REQUEST)
                 return
-            img_path = DEFAULT_ORFS_FLOW / "reports" / "nangate45" / "gcd" / run_id / name
+            img_path = DEFAULT_ORFS_FLOW / "reports" / "nangate45" / design / run_id / name
             if not img_path.exists():
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
@@ -730,7 +738,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             clk = (ctx.get(run_id) or {}).get("clock_period_ns")
             if clk is None and run_id == "smoke_01":
                 clk = 0.25
-            self._send_json(build_run_digest("nangate45", "gcd", run_id, clock_period_ns=clk, include_sta_paths=True))
+            self._send_json(build_run_digest("nangate45", design, run_id, clock_period_ns=clk, include_sta_paths=True))
             return
 
         self.send_error(HTTPStatus.NOT_FOUND)
@@ -760,6 +768,9 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         if self.path == "/api/chat":
             prompt = str(body.get("prompt", "")).strip()
             active_run = str(body.get("active_run_id") or "smoke_01")
+            design = str(body.get("design") or "gcd")
+            if design not in ("gcd", "aes"):
+                design = "gcd"
             if not prompt:
                 self._send_json({"error": "Prompt required"}, 400)
                 return
@@ -771,8 +782,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     pending["eco"] = args
                 return False
             try:
-                dig = build_run_digest("nangate45", "gcd", active_run, include_sta_paths=True)
-                enriched = f"Active run in UI: {active_run}\nRun Digest: {json.dumps(dig)}\n\nUser request: {prompt}"
+                dig = build_run_digest("nangate45", design, active_run, include_sta_paths=True)
+                enriched = f"Active design: {design} (nangate45)\nActive run in UI: {active_run}\nRun Digest: {json.dumps(dig)}\n\nUser request: {prompt}"
                 res = run_agent(user_prompt=enriched, max_steps=6, hitl_fn=ui_hitl)
                 self._send_json({
                     "final_response": res["final_response"],
