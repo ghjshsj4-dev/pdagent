@@ -11,7 +11,7 @@ smoke:
 	@.venv/bin/python -c "import glob, json; r = json.load(open('$(ORFS_FLOW)/logs/nangate45/gcd/$(SMOKE_VARIANT)/6_report.json')); w = glob.glob('$(ORFS_FLOW)/reports/nangate45/gcd/$(SMOKE_VARIANT)/*.webp'); assert w, 'No .webp files found'; print('SMOKE OK | setup_ws:', r.get('finish__timing__setup__ws'), 'ns | setup_tns:', r.get('finish__timing__setup__tns'), 'ns | util:', r.get('finish__design__instance__utilization'), '| power:', r.get('finish__power__total'), 'W | webps:', len(w))"
 
 test:
-	@.venv/bin/python -m unittest tests/test_state.py tests/test_rag.py tests/test_tools.py tests/test_agent.py tests/test_fixtures.py tests/test_diagnostics.py tests/test_policy.py tests/test_optimize.py tests/test_mcp_protocol.py tests/test_design.py tests/test_verification.py tests/test_orchestrator.py tests/test_skills_and_lab.py tests/test_orfs_backend.py tests/test_session_checkpoints.py -v
+	@.venv/bin/python -m unittest tests/test_state.py tests/test_rag.py tests/test_tools.py tests/test_agent.py tests/test_fixtures.py tests/test_diagnostics.py tests/test_policy.py tests/test_optimize.py tests/test_mcp_protocol.py tests/test_design.py tests/test_verification.py tests/test_orchestrator.py tests/test_skills_and_lab.py tests/test_orfs_backend.py tests/test_session_checkpoints.py tests/test_or_shell.py -v
 
 test-live:
 	@.venv/bin/python -m unittest tests/test_metrics.py tests/test_mcp_inspector.py tests/test_runner.py -v
