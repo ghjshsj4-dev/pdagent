@@ -24,6 +24,7 @@ from typing import Any, Iterator
 
 from pdagent.metrics import DEFAULT_ORFS_FLOW, collect_run_metrics, evaluate_validity
 from pdagent.state import DEFAULT_STATE_DIR, append_event, ensure_state_dir, save_run_context
+from pdagent.verification.manifest import create_manifest, save_manifest
 
 GLOBAL_LOCK_PATH = Path("/tmp/pdagent-orfs.lock")
 _SAFE_VAR_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
@@ -141,6 +142,8 @@ def run_orfs(
     state_dir: Path = DEFAULT_STATE_DIR,
     timeout_s: float = 600.0,
     num_cores: int = 2,
+    parent_run_id: str | None = None,
+    fidelity: str = "detailed_route",
 ) -> dict[str, Any]:
     """Run one isolated, sequential ORFS flow, verify metrics, and persist state."""
     overrides = dict(params or {})
@@ -164,6 +167,24 @@ def run_orfs(
             json.dumps({"run_id": run_id, "fingerprint": fp, "params": overrides}, indent=2) + "\n",
             encoding="utf-8",
         )
+        sdc_input = (
+            Path(overrides["SDC_FILE"])
+            if "SDC_FILE" in overrides
+            else Path(orfs_flow) / "designs" / platform / design / "constraint.sdc"
+        )
+        manifest = create_manifest(
+            run_id=run_id,
+            platform=platform,
+            design=design,
+            params=overrides,
+            parent_run_id=parent_run_id,
+            fidelity=fidelity,
+            input_file_paths={
+                "config_mk": Path(orfs_flow) / "designs" / platform / design / "config.mk",
+                "sdc_file": sdc_input,
+            },
+        )
+        save_manifest(manifest, state_dir=state_dir)
 
         design_config = f"./designs/{platform}/{design}/config.mk"
         cmd = [
@@ -195,6 +216,10 @@ def run_orfs(
 
         record = {
             "run_id": run_id,
+            "experiment_id": manifest.experiment_id,
+            "parent_run_id": parent_run_id,
+            "fidelity": fidelity,
+            "manifest_sha256": manifest.manifest_sha256,
             "fingerprint": fp,
             "platform": platform,
             "design": design,
