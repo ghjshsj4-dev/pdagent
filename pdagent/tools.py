@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from pdagent.design import DesignProfile, resolve_profile, write_modified_sdc
 from pdagent.diagnostics import build_run_digest
 from pdagent.layout_eco import run_setup_eco as _run_setup_eco
 from pdagent.metrics import DEFAULT_ORFS_FLOW, collect_run_metrics
@@ -177,6 +178,8 @@ def list_runs(state_dir: Path = DEFAULT_STATE_DIR) -> dict[str, Any]:
 
 def get_run_metrics(
     run_id: str,
+    platform: str = "nangate45",
+    design: str = "gcd",
     state_dir: Path = DEFAULT_STATE_DIR,
     orfs_flow: Path = DEFAULT_ORFS_FLOW,
 ) -> dict[str, Any]:
@@ -185,85 +188,88 @@ def get_run_metrics(
     ctx = load_design_context(state_dir)
     if rid in ctx:
         return ctx[rid]
-    metrics = collect_run_metrics("nangate45", "gcd", rid, orfs_flow=orfs_flow, include_sta=False)
-    return {"run_id": rid, "platform": "nangate45", "design": "gcd", "metrics": metrics}
+    metrics = collect_run_metrics(platform, design, rid, orfs_flow=orfs_flow, include_sta=False)
+    return {"run_id": rid, "platform": platform, "design": design, "metrics": metrics}
 
 
 def _write_sdc_internal(
     run_id: str,
     clock_period_ns: float,
-    io_delay_pct: float = 0.20,
+    profile: DesignProfile,
     state_dir: Path = DEFAULT_STATE_DIR,
-) -> Path:
+    orfs_flow: Path = DEFAULT_ORFS_FLOW,
+) -> tuple[Path, str]:
     rid = _check_run_id(run_id)
-    clk = _check_float("clock_period_ns", clock_period_ns, 0.10, 10.0)
-    io_pct = _check_float("io_delay_pct", io_delay_pct, 0.05, 0.45)
-
     sdc_dir = ensure_state_dir(Path(state_dir) / "sdc")
     sdc_path = (sdc_dir / f"{rid}.sdc").resolve()
-    if sdc_path.exists():
-        raise FileExistsError(f"Refusing to overwrite existing SDC: {sdc_path}")
-
-    sdc_text = (
-        "current_design gcd\n\n"
-        "set clk_name core_clock\n"
-        "set clk_port_name clk\n"
-        f"set clk_period {clk:.4f}\n"
-        f"set clk_io_pct {io_pct:.4f}\n\n"
-        "set clk_port [get_ports $clk_port_name]\n\n"
-        "create_clock -name $clk_name -period $clk_period $clk_port\n"
-        "set clk_io_name vclk_$clk_name\n"
-        "create_clock -name $clk_io_name -period $clk_period\n"
-        "set_clock_latency 0.070 [get_clocks $clk_name]\n"
-        "set_clock_latency 0.070 [get_clocks $clk_io_name]\n\n"
-        "set non_clock_inputs [all_inputs -no_clocks]\n\n"
-        "set_input_delay [expr $clk_period * $clk_io_pct] -clock $clk_io_name $non_clock_inputs\n"
-        "set_output_delay [expr $clk_period * $clk_io_pct] -clock $clk_io_name [all_outputs]\n"
-    )
-    sdc_path.write_text(sdc_text, encoding="utf-8")
-    return sdc_path
+    res = write_modified_sdc(profile.sdc_path(orfs_flow), sdc_path, new_period_ns=clock_period_ns)
+    return res.output_path, res.diff
 
 
 def run_flow(
     clock_period_ns: float,
-    core_utilization: int = 55,
+    core_utilization: int | None = None,
     place_density_lb_addon: float = 0.20,
-    abc_area: int = 1,
+    abc_area: int | None = None,
     tns_end_percent: int = 100,
+    platform: str = "nangate45",
+    design: str = "gcd",
     state_dir: Path = DEFAULT_STATE_DIR,
     orfs_flow: Path = DEFAULT_ORFS_FLOW,
 ) -> dict[str, Any]:
+    profile = resolve_profile(design=design, platform=platform)
     clk = round(_check_float("clock_period_ns", clock_period_ns, 0.10, 10.0), 4)
-    util = _check_int("core_utilization", core_utilization, 20, 85)
     addon = round(_check_float("place_density_lb_addon", place_density_lb_addon, 0.05, 0.40), 2)
-    abc = _check_int("abc_area", abc_area, 0, 1)
     tns_pct = _check_int("tns_end_percent", tns_end_percent, 0, 100)
+    abc_val = profile.parameters.defaults.get("ABC_AREA", 1) if abc_area is None else abc_area
+    abc = _check_int("abc_area", abc_val, 0, 1)
+
+    candidate: dict[str, Any] = {
+        "clock_period_ns": clk,
+        "PLACE_DENSITY_LB_ADDON": addon,
+        "ABC_AREA": abc,
+        "TNS_END_PERCENT": tns_pct,
+    }
+    if core_utilization is not None:
+        candidate["CORE_UTILIZATION"] = _check_int("core_utilization", core_utilization, 20, 85)
+    elif profile.is_param_applicable("CORE_UTILIZATION"):
+        candidate["CORE_UTILIZATION"] = int(profile.parameters.defaults.get("CORE_UTILIZATION", 55))
+
+    profile.validate_params(candidate)
 
     logical_params = {
+        "platform": profile.platform,
+        "design": profile.design,
         "clock_period_ns": clk,
-        "CORE_UTILIZATION": util,
         "PLACE_DENSITY_LB_ADDON": f"{addon:.2f}",
         "ABC_AREA": abc,
         "TNS_END_PERCENT": tns_pct,
     }
+    make_params: dict[str, Any] = {
+        "PLACE_DENSITY_LB_ADDON": f"{addon:.2f}",
+        "ABC_AREA": abc,
+        "TNS_END_PERCENT": tns_pct,
+    }
+    if "CORE_UTILIZATION" in candidate:
+        logical_params["CORE_UTILIZATION"] = candidate["CORE_UTILIZATION"]
+        make_params["CORE_UTILIZATION"] = candidate["CORE_UTILIZATION"]
+
     run_id = make_unique_run_id(logical_params)
-    sdc_path = _write_sdc_internal(run_id=run_id, clock_period_ns=clk, state_dir=state_dir)
-    make_params = {
-        "SDC_FILE": str(sdc_path),
-        "CORE_UTILIZATION": util,
-        "PLACE_DENSITY_LB_ADDON": f"{addon:.2f}",
-        "ABC_AREA": abc,
-        "TNS_END_PERCENT": tns_pct,
-    }
+    sdc_path, sdc_diff = _write_sdc_internal(
+        run_id=run_id, clock_period_ns=clk, profile=profile, state_dir=state_dir, orfs_flow=orfs_flow
+    )
+    make_params["SDC_FILE"] = str(sdc_path)
     rec = run_orfs(
-        platform="nangate45",
-        design="gcd",
+        platform=profile.platform,
+        design=profile.design,
         params=make_params,
         variant=run_id,
         orfs_flow=orfs_flow,
         state_dir=state_dir,
+        timeout_s=float(profile.default_timeout_s),
     )
     rec["clock_period_ns"] = clk
+    rec["sdc_diff"] = sdc_diff
     return rec
 
 
@@ -306,14 +312,22 @@ def dispatch_tool(
     if name == "list_runs":
         return list_runs(state_dir=state_dir)
     if name == "get_run_metrics":
-        return get_run_metrics(run_id=args["run_id"], state_dir=state_dir, orfs_flow=orfs_flow)
+        return get_run_metrics(
+            run_id=args["run_id"],
+            platform=args.get("platform", "nangate45"),
+            design=args.get("design", "gcd"),
+            state_dir=state_dir,
+            orfs_flow=orfs_flow,
+        )
     if name == "run_flow":
         return run_flow(
             clock_period_ns=args["clock_period_ns"],
-            core_utilization=args.get("core_utilization", 55),
+            core_utilization=args.get("core_utilization"),
             place_density_lb_addon=args.get("place_density_lb_addon", 0.20),
-            abc_area=args.get("abc_area", 1),
+            abc_area=args.get("abc_area"),
             tns_end_percent=args.get("tns_end_percent", 100),
+            platform=args.get("platform", "nangate45"),
+            design=args.get("design", "gcd"),
             state_dir=state_dir,
             orfs_flow=orfs_flow,
         )
@@ -326,7 +340,7 @@ def dispatch_tool(
         )
     if name == "get_run_digest":
         rid = _check_run_id(args["run_id"])
-        return build_run_digest("nangate45", "gcd", rid, orfs_flow=orfs_flow, include_sta_paths=True)
+        return build_run_digest(args.get("platform", "nangate45"), args.get("design", "gcd"), rid, orfs_flow=orfs_flow, include_sta_paths=True)
     if name == "run_setup_eco":
         rid = _check_run_id(args["run_id"])
         return _run_setup_eco(run_id=rid, orfs_flow=orfs_flow, state_dir=state_dir)

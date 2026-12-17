@@ -16,6 +16,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from pdagent.design.registry import resolve_profile
+
 DEFAULT_ORFS_FLOW = Path("/OpenROAD-flow-scripts/flow")
 DEFAULT_OPENROAD_BIN = Path("/OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad")
 
@@ -213,14 +215,25 @@ def query_opensta_timing(
     return result
 
 
+def _resolve_target_clock(platform: str, design: str, target_clock: str | None) -> str:
+    if target_clock:
+        return target_clock
+    try:
+        return resolve_profile(design=design, platform=platform).clock.primary_name
+    except KeyError:
+        return "core_clock"
+
+
 def collect_run_metrics(
     platform: str,
     design: str,
     variant: str,
     orfs_flow: Path = DEFAULT_ORFS_FLOW,
     include_sta: bool = True,
+    target_clock: str | None = None,
 ) -> dict[str, Any]:
     """Collect canonical metrics for a completed ORFS flow variant."""
+    resolved_clock = _resolve_target_clock(platform, design, target_clock)
     log_dir = Path(orfs_flow) / "logs" / platform / design / variant
     res_dir = Path(orfs_flow) / "results" / platform / design / variant
     rep_dir = Path(orfs_flow) / "reports" / platform / design / variant
@@ -234,8 +247,9 @@ def collect_run_metrics(
     json_path = next((p for p in candidates if p.exists()), None)
 
     if json_path is not None:
-        metrics = load_json_metrics(json_path)
+        metrics = load_json_metrics(json_path, target_clock=resolved_clock)
         metrics["source_json"] = str(json_path)
+        metrics["target_clock"] = resolved_clock
     else:
         metrics = {
             "worst_slack_ns": None,

@@ -1,0 +1,38 @@
+schema_version = 1
+id = "aes_nangate45"
+platform = "nangate45"
+design = "aes"
+top_module = "aes_cipher_top"
+config_mk = "designs/nangate45/aes/config.mk"
+sdc_file = "designs/nangate45/aes/constraint.sdc"
+has_floorplan_def = true
+floorplan_def = "designs/nangate45/aes/aes_ng45_fp.def"
+
+[clock]
+primary_name = "clk"
+port_name = "clk"
+virtual_io_name = "vclk_clk"
+default_period_ns = 0.82
+io_delay_pct = 0.20
+latency_ns = 0.210
+
+[parameters]
+applicable = ["clock_period_ns", "PLACE_DENSITY_LB_ADDON", "ABC_AREA", "TNS_END_PERCENT"]
+inapplicable = ["CORE_UTILIZATION"]
+
+[parameters.inapplicable_reasons]
+CORE_UTILIZATION = "Ignored because config.mk sets FLOORPLAN_DEF (aes_ng45_fp.def)."
+
+[parameters.defaults]
+PLACE_DENSITY_LB_ADDON = 0.20
+ABC_AREA = 0
+TNS_END_PERCENT = 100
+
+[parameters.bounds]
+clock_period_ns = [0.40, 10.0]
+PLACE_DENSITY_LB_ADDON = [0.05, 0.40]
+ABC_AREA = [0, 1]
+TNS_END_PERCENT = [0, 100]
+
+[runtime]
+default_timeout_s = 1200
