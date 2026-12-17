@@ -42,8 +42,14 @@ make test
 
 On a tiny, low-headroom block like `gcd`, deterministic slack-guided `secant` (B2) sets a strong ceiling in 5 runs because every run tightens clock period directly, whereas the evidence-driven agent spends initial runs exploring physical knobs (`place_density_lb_addon`) before tightening—confirming why strong numerical baselines (B2) and strict policy guardrails are essential in Agentic EDA.
 
-## v0.4 Honesty & Architecture Fixes
+## v0.8 Honesty & Architecture Fixes
 - **Real OpenSTA path extraction:** Fixed `source_path` JSON parsing so Run Digests, cell/net delay splits, and UI critical-path overlays reflect real silicon paths instead of empty arrays.
 - **Policy & validity rigor:** Non-timing failures no longer poison search brackets, `evaluate_validity` checks routing DRC errors and rejects missing DRV counts, and `run_setup_eco` enforces run budgets.
 - **Apples-to-apples What-If ECO:** `layout_eco.py` runs `global_route` + `estimate_parasitics -global_routing` before and after `repair_timing` using the platform's `setRC.tcl`, reporting honest global-route deltas without masking Tcl errors.
 - **Benchmark note:** In 5-run `gcd/nangate45` live trials, deterministic B2 (`0.4276 ns`) currently edges out B3 (`0.4621 ns`); multi-trial evaluation and larger-design (`aes/nangate45`) scaling are the next benchmark step.
+
+## v0.5–v0.8 Architecture & AES Lab
+- **v0.5 Design Portability (`pdagent/design/`, `designs/profiles/`):** TOML design profiles (`gcd_nangate45`, `aes_nangate45`), `FLOORPLAN_DEF` knob guards, generic SDC inspection with unified diff & `diagnosis_only` refusal, and auto-resolved `target_clock`.
+- **v0.6 Provenance & Verification (`pdagent/verification/`):** Immutable `manifest.json` (UUID, SHA256 hashes, parent-child lineage), hard signoff gates, and multi-fidelity Pareto PPA ranking.
+- **v0.7 Central Policy Gateway & Multi-Agent Orchestrator (`pdagent/gateway.py`, `pdagent/agents/`):** Single policy/HITL enforcement point across CLI, UI, and orchestrator + 5 deterministic specialist agents.
+- **v0.8 Modular Skills & AES Course Lab (`pdagent/skills/`, `labs/aes_timing_closure/`):** 3-level progressive skills (`diagnose-timing`, `setup-eco`, `log-debugger`, `flow-reviewer`) and Reference/Live mode AES lab (`labs/aes_timing_closure/run_lab.py --mode reference`).
