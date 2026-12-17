@@ -28,7 +28,7 @@ HTML_PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>PDAgent v0.2 — Physical Design IDE Workbench</title>
+<title>PDAgent v0.8 — Physical Design IDE Workbench</title>
 <style>
   :root {
     --bg: #0a0c10; --panel: #13161f; --card: #1b202d; --border: #283042;
@@ -518,7 +518,7 @@ function renderProposedEcoCard(args) {
     const r = await fetch("/api/live_eco", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(args),
+      body: JSON.stringify({platform: "nangate45", design: currentDesign(), ...args}),
     });
     const res = await r.json();
     if (res.error) addMsg("tool", "ECO failed: " + res.error);
@@ -553,7 +553,7 @@ function renderProposedFlowCard(args) {
     const r = await fetch("/api/approve_run", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(args),
+      body: JSON.stringify({platform: "nangate45", design: currentDesign(), ...args}),
     });
     const res = await r.json();
     if (res.error) addMsg("tool", "Run failed: " + res.error);
