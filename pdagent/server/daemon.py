@@ -13,6 +13,7 @@ from pdagent.execution.orfs_backend import ORFSBackend
 from pdagent.server.bus import EventBus
 from pdagent.server.governor import JobScheduler, MemoryGovernor
 from pdagent.session.flow_session import FlowSession
+from pdagent.v1.analyst import Analyst, compare_checkpoints
 from pdagent.v1.conductor import Conductor
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -161,3 +162,20 @@ class PDAgentDaemon:
     def stop_run(self, session_id: str) -> dict[str, Any]:
         self.conductor.request_stop(session_id)
         return {"status": "stop_requested", "session_id": session_id}
+
+    def analyze_checkpoint(self, session_id: str, *, checkpoint_id: str, question: str = "Analyze timing and power") -> dict[str, Any]:
+        sess = self.get_or_create_session(session_id)
+        cp = sess.ledger.get_checkpoint(checkpoint_id)
+        def _q(cmd: str) -> str:
+            return str(self.run_tcl_query(session_id, checkpoint_id=checkpoint_id, command=cmd).get("output", ""))
+        result = Analyst().analyze(checkpoint=cp, query_fn=_q, orfs_flow=self.backend.orfs_flow, question=question)
+        ev = self.bus.publish("analysis_posted", session_id=session_id, analysis=result)
+        self.conductor.mission_logs.setdefault(session_id, []).append(ev)
+        return result
+
+    def compare_session_checkpoints(self, session_id: str, *, cp_a: str, cp_b: str) -> dict[str, Any]:
+        sess = self.get_or_create_session(session_id)
+        comp = compare_checkpoints(sess.ledger.get_checkpoint(cp_a), sess.ledger.get_checkpoint(cp_b), self.backend.orfs_flow)
+        ev = self.bus.publish("comparison_posted", session_id=session_id, comparison=comp)
+        self.conductor.mission_logs.setdefault(session_id, []).append(ev)
+        return comp

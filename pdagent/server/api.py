@@ -155,6 +155,12 @@ def make_handler(daemon: PDAgentDaemon, web_dir: Path | None = None):
                     if action == "stop":
                         self._send_json(daemon.stop_run(sid), 200)
                         return
+                    if action == "analyze":
+                        self._send_json(daemon.analyze_checkpoint(sid, checkpoint_id=str(body["checkpoint_id"]), question=str(body.get("question", "Analyze timing and power"))), 200)
+                        return
+                    if action == "compare":
+                        self._send_json(daemon.compare_session_checkpoints(sid, cp_a=str(body["cp_a"]), cp_b=str(body["cp_b"])), 200)
+                        return
                     if action == "tcl":
                         res = daemon.run_tcl_query(sid, checkpoint_id=str(body["checkpoint_id"]), command=str(body["command"]))
                         self._send_json(res, 200)

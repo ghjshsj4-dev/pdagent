@@ -137,6 +137,24 @@ function renderMissionLog() {
     if (ev.event === "signoff_judged") {
       return `<div class="card"><div class="card-title"><span>Signoff Judge · ${ev.checkpoint_id}</span><span class="badge-${ev.verification_status === "passed" ? "pass" : "fail"}">${ev.verification_status}</span></div></div>`;
     }
+    if (ev.event === "analysis_posted") {
+      const a = ev.analysis;
+      const pRows = (a.power_table || []).map((r) => `<tr><td>${r.group}</td><td>${(r.internal_w*1e3).toFixed(3)}</td><td>${(r.switching_w*1e3).toFixed(3)}</td><td>${(r.leakage_w*1e3).toFixed(3)}</td><td><b>${(r.total_w*1e3).toFixed(3)} mW</b> (${r.pct}%)</td></tr>`).join("");
+      const maxAbs = Math.max(0.01, ...(a.critical_paths || []).map((p) => Math.abs(p.slack_ns)));
+      const bars = (a.critical_paths || []).map((p, i) => {
+        const bw = Math.max(8, Math.round((Math.abs(p.slack_ns) / maxAbs) * 140));
+        const col = p.slack_ns < 0 ? "#f85149" : "#3fb950";
+        return `<g transform="translate(0,${i*20})"><text x="0" y="13" fill="#c9d1d9" font-size="10">${p.endpoint.slice(-26)}</text><rect x="175" y="3" width="${bw}" height="12" rx="2" fill="${col}"/><text x="${180+bw}" y="13" fill="#8b949e" font-size="10">${p.slack_ns.toFixed(3)}ns</text></g>`;
+      }).join("");
+      const svg = bars ? `<svg width="100%" height="${(a.critical_paths.length)*20 + 6}">${bars}</svg>` : "";
+      const recs = (a.recommendations || []).map((r) => `<li>${r}</li>`).join("");
+      return `<div class="card plan"><div class="card-title"><span>Analyst · ${a.checkpoint_id}</span><span class="muted">${a.platform}</span></div>${pRows ? `<table><tr><th>Group</th><th>Int(mW)</th><th>Sw(mW)</th><th>Leak(mW)</th><th>Total</th></tr>${pRows}</table>` : ""}${svg}<ul style="margin:6px 0 0 16px;font-size:12px">${recs}</ul></div>`;
+    }
+    if (ev.event === "comparison_posted") {
+      const c = ev.comparison;
+      const rows = (c.rows || []).map((r) => `<tr><td>${r.metric}</td><td>${r.before ?? "—"}</td><td>${r.after ?? "—"}</td><td>${r.delta ?? "—"}</td></tr>`).join("");
+      return `<div class="card plan"><div class="card-title"><span>Compare · ${c.cp_a} → ${c.cp_b}</span></div><table><tr><th>Metric</th><th>Before</th><th>After</th><th>Delta</th></tr>${rows}</table></div>`;
+    }
     if (ev.event === "run_completed") {
       return `<div class="card stage-ok"><span><b>Run Completed</b> on ${ev.branch_id}</span>${ev.checkpoint_id ? `<span class="chip" data-cp="${ev.checkpoint_id}">${ev.checkpoint_id}</span>` : ""}</div>`;
     }
@@ -174,7 +192,7 @@ async function renderInspector() {
 function connectSSE() {
   const es = new EventSource("/api/v1/events");
   es.onmessage = () => {};
-  ["session_ready", "plan_proposed", "plan_approved", "stage_started", "stage_finished", "incident_opened", "diagnosis_posted", "approval_requested", "signoff_judged", "run_completed", "run_stopped", "tcl_executed"].forEach((evName) => {
+  ["session_ready", "plan_proposed", "plan_approved", "stage_started", "stage_finished", "incident_opened", "diagnosis_posted", "approval_requested", "signoff_judged", "analysis_posted", "comparison_posted", "run_completed", "run_stopped", "tcl_executed"].forEach((evName) => {
     es.addEventListener(evName, (e) => {
       const ev = JSON.parse(e.data);
       $("eventLog").textContent += `[${ev.id}] ${ev.event} ${ev.stage || ev.checkpoint_id || ""}\n`;
@@ -197,6 +215,16 @@ $("composerForm").addEventListener("submit", async (e) => {
   if (txt.startsWith("/tcl ") && state.selectedCp) {
     const res = await api(`/api/v1/sessions/${state.sid}/tcl`, { checkpoint_id: state.selectedCp, command: txt.slice(5).trim() });
     $("tclOut").textContent += `\n${state.selectedCp}> ${res.command}\n${res.output}\n(${res.duration_s}s)\n`;
+    return;
+  }
+  const low = txt.toLowerCase();
+  if (low.startsWith("/compare ")) {
+    const [, a, b] = txt.split(/\s+/);
+    if (a && b) { await api(`/api/v1/sessions/${state.sid}/compare`, { cp_a: a, cp_b: b }); await loadSession(state.sid); return; }
+  }
+  if ((low.startsWith("/analyze") || /^(why|analyze|inspect|explain|what.*timing|what.*power|how.*power)/i.test(low)) && state.selectedCp) {
+    await api(`/api/v1/sessions/${state.sid}/analyze`, { checkpoint_id: state.selectedCp, question: txt });
+    await loadSession(state.sid);
     return;
   }
   await api(`/api/v1/sessions/${state.sid}/plan`, { goal: txt, mode: $("modeSelect").value });
