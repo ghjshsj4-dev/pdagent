@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import shutil
 from typing import Any
 
@@ -119,15 +120,20 @@ class FlowSession:
         session_id = state["session_id"]
         variant = f"{session_id}_a{attempt_num:03d}"
         input_variant = None
-        use_do_target = parent_cp is not None
+        use_do_target = False
         if parent_cp is not None:
+            src_dir = Path(parent_cp.odb_path).parent
             dest_dir = self.backend.orfs_flow / "results" / state["design"]["platform"] / state["design"]["design"] / variant
             dest_dir.mkdir(parents=True, exist_ok=True)
-            for src_path in (parent_cp.odb_path, parent_cp.sdc_path):
-                if src_path and Path(src_path).is_file():
-                    dst = dest_dir / Path(src_path).name
-                    if not dst.exists():
-                        shutil.copy2(src_path, dst)
+            if src_dir.is_dir():
+                for src_file in src_dir.iterdir():
+                    if src_file.is_file():
+                        dst = dest_dir / src_file.name
+                        if not dst.exists():
+                            try:
+                                os.link(src_file, dst)
+                            except OSError:
+                                shutil.copy2(src_file, dst)
 
         state["stages"][stage]["status"] = "running"
         state["stages"][stage]["last_attempt_id"] = attempt_id
