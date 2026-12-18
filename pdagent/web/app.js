@@ -175,8 +175,14 @@ async function renderInspector() {
     if (state.tab === "layout") {
       $("canvasControls").style.display = "flex";
       if (!info.images.length) {
-        $("viewPills").innerHTML = "";
-        body.innerHTML = `<div class="viewport"><div style="text-align:center;color:#8b949e"><div style="font-size:14px;color:#e6edf3;margin-bottom:6px">${cp.checkpoint_id} · ${cp.stage.toUpperCase()} (${cp.variant})</div><div>No raster layout render at this stage yet. Complete Signoff or select a Signoff checkpoint to inspect layers.</div></div></div>`;
+        if (cp.stage === "synth") {
+          $("viewPills").innerHTML = "";
+          body.innerHTML = `<div class="viewport"><div style="text-align:center;color:#8b949e"><div style="font-size:14px;color:#e6edf3;margin-bottom:6px">${cp.checkpoint_id} · SYNTHESIS (${cp.variant})</div><div>Gate-level netlist ready. Run Floorplan &amp; PDN to generate physical die geometry.</div></div></div>`;
+        } else {
+          $("viewPills").innerHTML = `<button class="vpill active">live_odb (${cp.stage})</button>`;
+          body.innerHTML = `<div class="viewport" id="chipViewport"><img id="chipImg" src="/api/v1/sessions/${state.sid}/checkpoints/${cp.checkpoint_id}/svg" style="transform:translate(${state.panX}px,${state.panY}px) scale(${state.zoom})"/></div>`;
+          bindViewportPanZoom();
+        }
       } else {
         if (!state.activeImg || !info.images.includes(state.activeImg)) {
           state.activeImg = info.images.find((n) => n.includes("all")) || info.images.find((n) => n.includes("routing")) || info.images[0];

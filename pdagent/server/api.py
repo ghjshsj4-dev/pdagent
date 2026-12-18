@@ -51,6 +51,21 @@ def make_handler(daemon: PDAgentDaemon, web_dir: Path | None = None):
             parts = path.split("/")
             if len(parts) == 7 and parts[:4] == ["", "api", "v1", "sessions"] and parts[5] == "checkpoints":
                 pass
+            if len(parts) == 8 and parts[:4] == ["", "api", "v1", "sessions"] and parts[5] == "checkpoints" and parts[7] == "svg":
+                sid, cp_id = parts[4], parts[6]
+                try:
+                    from pdagent.v1.layout_svg import render_checkpoint_svg
+                    sess = daemon.get_or_create_session(sid)
+                    cp = sess.ledger.get_checkpoint(cp_id)
+                    raw = render_checkpoint_svg(cp, lock_path=daemon.backend.lock_path).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/svg+xml")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, 500)
+                return
             if len(parts) == 8 and parts[:4] == ["", "api", "v1", "sessions"] and parts[5] == "checkpoints" and parts[7] == "artifacts":
                 sid, cp_id = parts[4], parts[6]
                 try:
