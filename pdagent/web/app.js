@@ -186,12 +186,12 @@ async function renderInspector() {
         body.innerHTML = `<div class="viewport" id="chipViewport"><img id="chipImg" src="/api/v1/sessions/${state.sid}/checkpoints/${cp.checkpoint_id}/image/${state.activeImg}" style="transform:translate(${state.panX}px,${state.panY}px) scale(${state.zoom})"/></div>`;
         bindViewportPanZoom();
       }
-    } else { $("canvasControls").style.display = "none"; } else if (state.tab === "qor") {
+    } else if (state.tab === "qor") { $("canvasControls").style.display = "none";
       const gates = info.gates || [];
       const rj = info.report_json || {};
       const gRows = gates.map((g) => `<tr><td>${g.gate}</td><td class="badge-${g.status === "pass" ? "pass" : g.status === "fail" ? "fail" : "nr"}">${g.status}</td><td>${g.value ?? "—"}</td><td>${g.threshold}</td></tr>`).join("");
       body.innerHTML = `<b>Verification:</b> ${cp.verification_status}<table><tr><th>Gate</th><th>Status</th><th>Value</th><th>Target</th></tr>${gRows || '<tr><td colspan="4" class="muted">Gates run at Signoff</td></tr>'}</table>` + (Object.keys(rj).length ? `<table><tr><th>Metric</th><th>Value</th></tr><tr><td>Setup WNS</td><td>${rj.finish__timing__setup__ws ?? "—"} ns</td></tr><tr><td>Setup TNS</td><td>${rj.finish__timing__setup__tns ?? "—"} ns</td></tr><tr><td>Utilization</td><td>${rj.finish__design__instance__utilization ?? "—"}</td></tr><tr><td>Total Power</td><td>${rj.finish__power__total ?? "—"} W</td></tr></table>` : "");
-    } else {
+    } else { $("canvasControls").style.display = "none";
       body.innerHTML = `<table><tr><th>Field</th><th>Value</th></tr><tr><td>Checkpoint</td><td>${cp.checkpoint_id}</td></tr><tr><td>Branch</td><td>${cp.branch_id}</td></tr><tr><td>Variant</td><td>${cp.variant}</td></tr><tr><td>ODB</td><td class="muted">${cp.odb_path}</td></tr><tr><td>ODB SHA256</td><td class="muted">${(cp.odb_sha256 || "").slice(0, 16)}…</td></tr></table>`;
     }
   } catch (e) { body.innerHTML = `<p class="badge-fail">${e.message}</p>`; }
