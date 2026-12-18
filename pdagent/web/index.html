@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>pdagent v1.0 — Physical Design Cockpit</title>
+  <title>pdagent v1.0 — Agentic PD Cockpit</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -32,22 +32,31 @@
       <div id="flowGraph" class="flow-graph"></div>
     </aside>
 
-    <section class="pane mission-pane">
-      <div class="pane-head"><span>Mission Log</span><span id="activeCpBadge" class="muted">No checkpoint selected</span></div>
-      <div id="missionLog" class="mission-log"></div>
-      <form id="composerForm" class="composer">
-        <input id="goalInput" type="text" autocomplete="off" placeholder="Describe your PD goal (e.g. Run synthesis to signoff at 55% utilization) or /tcl report_wns..." />
-        <button type="submit" class="btn-primary">Plan</button>
-      </form>
+    <section class="pane canvas-pane">
+      <div class="pane-head">
+        <div class="tabs">
+          <button class="tab active" data-tab="layout">Chip Layout</button>
+          <button class="tab" data-tab="qor">QoR &amp; Gates</button>
+          <button class="tab" data-tab="files">Artifacts</button>
+        </div>
+        <div class="canvas-controls" id="canvasControls">
+          <div id="viewPills" class="view-pills"></div>
+          <button id="zoomOutBtn" class="btn-ghost">-</button>
+          <button id="zoomResetBtn" class="btn-ghost">100%</button>
+          <button id="zoomInBtn" class="btn-ghost">+</button>
+        </div>
+      </div>
+      <div id="liveHud" class="live-hud hidden"></div>
+      <div id="inspectorBody" class="inspector-body"></div>
     </section>
 
-    <aside class="pane inspector-pane">
-      <div class="pane-head tabs">
-        <button class="tab active" data-tab="layout">Layout</button>
-        <button class="tab" data-tab="qor">QoR &amp; Gates</button>
-        <button class="tab" data-tab="files">Artifacts</button>
-      </div>
-      <div id="inspectorBody" class="inspector-body"></div>
+    <aside class="pane mission-pane">
+      <div class="pane-head"><span>Mission Log</span><span id="activeCpBadge" class="muted">No checkpoint</span></div>
+      <div id="missionLog" class="mission-log"></div>
+      <form id="composerForm" class="composer">
+        <input id="goalInput" type="text" autocomplete="off" placeholder="Goal, question, /eco, /fork floorplan CORE_UTILIZATION=45..." />
+        <button type="submit" class="btn-primary">Send</button>
+      </form>
     </aside>
   </main>
 
@@ -66,7 +75,7 @@
         <pre id="tclOut" class="term">Select a checkpoint in the Flow Map to run read-only OpenROAD Tcl queries (~35ms).</pre>
         <form id="tclForm" class="tcl-bar">
           <span id="tclPrompt" class="tcl-prompt">openroad&gt;</span>
-          <input id="tclInput" type="text" placeholder="report_wns | report_tns | report_design_area | report_checks -path_delay max" />
+          <input id="tclInput" type="text" placeholder="report_wns | report_tns | report_design_area | report_power" />
           <button type="submit" class="btn-primary">Run Tcl</button>
         </form>
       </div>

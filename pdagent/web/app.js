@@ -2,7 +2,7 @@ const STAGES = [
   ["synth", "Synthesis"], ["floorplan", "Floorplan & PDN"], ["place", "Placement"],
   ["cts", "Clock tree"], ["route", "Routing"], ["finish", "Signoff"],
 ];
-let state = { sid: "gcd_01", data: null, selectedCp: null, tab: "layout", dtab: "orfs" };
+let state = { sid: "gcd_01", data: null, selectedCp: null, tab: "layout", dtab: "orfs", activeImg: null, zoom: 1, panX: 0, panY: 0 };
 const $ = (id) => document.getElementById(id);
 
 async function api(path, body = null) {
@@ -173,12 +173,20 @@ async function renderInspector() {
     const info = await api(`/api/v1/sessions/${state.sid}/checkpoints/${state.selectedCp}/artifacts`);
     const cp = info.checkpoint;
     if (state.tab === "layout") {
+      $("canvasControls").style.display = "flex";
       if (!info.images.length) {
-        body.innerHTML = `<p class="muted">No ORFS layout images generated yet for <b>${cp.checkpoint_id}</b> (${cp.variant}). Run through Signoff/Route for final layout renders.</p>`;
+        $("viewPills").innerHTML = "";
+        body.innerHTML = `<div class="viewport"><div style="text-align:center;color:#8b949e"><div style="font-size:14px;color:#e6edf3;margin-bottom:6px">${cp.checkpoint_id} · ${cp.stage.toUpperCase()} (${cp.variant})</div><div>No raster layout render at this stage yet. Complete Signoff or select a Signoff checkpoint to inspect layers.</div></div></div>`;
       } else {
-        body.innerHTML = `<div class="muted" style="margin-bottom:6px">${cp.checkpoint_id} · ${cp.variant}</div>` + info.images.map((im) => `<img src="/api/v1/sessions/${state.sid}/checkpoints/${cp.checkpoint_id}/image/${im}" alt="${im}" style="margin-bottom:8px"/>`).join("");
+        if (!state.activeImg || !info.images.includes(state.activeImg)) {
+          state.activeImg = info.images.find((n) => n.includes("all")) || info.images.find((n) => n.includes("routing")) || info.images[0];
+        }
+        $("viewPills").innerHTML = info.images.map((im) => `<button class="vpill ${im === state.activeImg ? "active" : ""}" data-img="${im}">${im.replace(/^final_/, "").replace(/\.(webp|png)$/i, "")}</button>`).join("");
+        $("viewPills").querySelectorAll(".vpill").forEach((b) => b.addEventListener("click", () => { state.activeImg = b.dataset.img; renderInspector(); }));
+        body.innerHTML = `<div class="viewport" id="chipViewport"><img id="chipImg" src="/api/v1/sessions/${state.sid}/checkpoints/${cp.checkpoint_id}/image/${state.activeImg}" style="transform:translate(${state.panX}px,${state.panY}px) scale(${state.zoom})"/></div>`;
+        bindViewportPanZoom();
       }
-    } else if (state.tab === "qor") {
+    } else { $("canvasControls").style.display = "none"; } else if (state.tab === "qor") {
       const gates = info.gates || [];
       const rj = info.report_json || {};
       const gRows = gates.map((g) => `<tr><td>${g.gate}</td><td class="badge-${g.status === "pass" ? "pass" : g.status === "fail" ? "fail" : "nr"}">${g.status}</td><td>${g.value ?? "—"}</td><td>${g.threshold}</td></tr>`).join("");
@@ -197,7 +205,11 @@ function connectSSE() {
       const ev = JSON.parse(e.data);
       $("eventLog").textContent += `[${ev.id}] ${ev.event} ${ev.stage || ev.checkpoint_id || ""}\n`;
       if (ev.command && Array.isArray(ev.command)) $("orfsLog").textContent += `\n$ ${ev.command.join(" ")}\n-> ${ev.status} (${ev.duration_s}s)\n`;
-      if (ev.event === "incident_opened") $("orfsLog").textContent += `\n[INCIDENT] ${(ev.incident.error_codes || []).join(", ")}\n${ev.incident.output_tail || ""}\n`;
+      const hud = $("liveHud");
+      if (ev.event === "stage_started") { hud.className = "live-hud"; hud.textContent = `Running ${ev.stage_label || ev.stage} on ${ev.branch_id || "active branch"}...`; }
+      else if (ev.event === "incident_opened") { hud.className = "live-hud hud-err"; hud.textContent = `Incident in ${ev.incident.stage}: ${(ev.incident.error_codes || []).join(", ")} — diagnosing...`; $("orfsLog").textContent += `\n[INCIDENT] ${(ev.incident.error_codes || []).join(", ")}\n${ev.incident.output_tail || ""}\n`; }
+      else if (ev.event === "diagnosis_posted") { hud.className = "live-hud hud-err"; hud.textContent = `Diagnosis: ${ev.root_cause.hypothesis}`; }
+      else if (ev.event === "stage_finished" || ev.event === "run_completed" || ev.event === "run_stopped") { hud.className = "live-hud hidden"; }
       if (ev.session_id === state.sid) {
         if (ev.checkpoint_id) state.selectedCp = ev.checkpoint_id;
         loadSession(state.sid);
@@ -274,3 +286,16 @@ $("toggleDockBtn").addEventListener("click", () => { $("consoleDock").classList.
 document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => { document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active")); b.classList.add("active"); state.tab = b.dataset.tab; renderInspector(); }));
 document.querySelectorAll(".dtab").forEach((b) => b.addEventListener("click", () => { document.querySelectorAll(".dtab").forEach((x) => x.classList.remove("active")); b.classList.add("active"); document.querySelectorAll(".dpanel").forEach((p) => p.classList.remove("active")); $("dtab-" + b.dataset.dtab).classList.add("active"); }));
 init();
+
+function applyTransform() { const img = $("chipImg"); if (img) img.style.transform = `translate(${state.panX}px,${state.panY}px) scale(${state.zoom})`; $("zoomResetBtn").textContent = `${Math.round(state.zoom * 100)}%`; }
+function bindViewportPanZoom() {
+  const vp = $("chipViewport"); if (!vp) return;
+  let dragging = false, sx = 0, sy = 0;
+  vp.addEventListener("wheel", (e) => { e.preventDefault(); state.zoom = Math.min(6, Math.max(0.5, state.zoom * (e.deltaY < 0 ? 1.15 : 0.87))); applyTransform(); }, { passive: false });
+  vp.addEventListener("mousedown", (e) => { dragging = true; sx = e.clientX - state.panX; sy = e.clientY - state.panY; });
+  window.addEventListener("mousemove", (e) => { if (!dragging) return; state.panX = e.clientX - sx; state.panY = e.clientY - sy; applyTransform(); });
+  window.addEventListener("mouseup", () => { dragging = false; });
+}
+$("zoomInBtn").addEventListener("click", () => { state.zoom = Math.min(6, state.zoom * 1.25); applyTransform(); });
+$("zoomOutBtn").addEventListener("click", () => { state.zoom = Math.max(0.5, state.zoom * 0.8); applyTransform(); });
+$("zoomResetBtn").addEventListener("click", () => { state.zoom = 1; state.panX = 0; state.panY = 0; applyTransform(); });
