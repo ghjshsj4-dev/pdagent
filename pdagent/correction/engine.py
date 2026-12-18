@@ -81,6 +81,14 @@ class OscillationDetector:
         self._seen.add(fp)
         self._history.append(fp)
 
+    @classmethod
+    def from_events(cls, events: list[dict[str, Any]]) -> "OscillationDetector":
+        det = cls()
+        for ev in events:
+            if ev.get("event") in ("checkpoint_created", "stage_failed") and ev.get("config_fingerprint"):
+                det.record(cls.fingerprint(ev.get("parent_checkpoint_id"), str(ev.get("stage", "")), str(ev["config_fingerprint"])))
+        return det
+
 
 class CorrectionEngine:
     """Deterministic policy deciding local retry vs. evidence-based global rollback."""
@@ -108,7 +116,9 @@ class CorrectionEngine:
         if candidate_fingerprint and self.detector.is_duplicate_or_oscillating(candidate_fingerprint):
             return CorrectionDecision("stop", None, {}, True, f"Oscillation/duplicate detected ({fc.code}).", fc.code)
 
-        # Upstream root-cause rollback (requires HITL approval & available rollback budget).
+        # Upstream root-cause rollback (only utilization-driven errors, and never when FLOORPLAN_DEF is fixed).
+        if fc.code in ("PDN-0006", "MPL-0020") or params.get("FLOORPLAN_DEF"):
+            return CorrectionDecision("escalate_hitl", fc.upstream_root_cause_stage, {}, True, f"{fc.code} ({fc.category}) is not a CORE_UTILIZATION fix; escalate for targeted {fc.category} review.", fc.code)
         if fc.upstream_root_cause_stage is not None and stage != fc.upstream_root_cause_stage:
             if budget["global_rollbacks_used"] < budget["max_global_rollbacks"]:
                 prev_util = float(params.get("CORE_UTILIZATION", 60.0))

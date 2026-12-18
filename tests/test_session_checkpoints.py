@@ -49,7 +49,7 @@ class TestSessionAndCheckpoints(unittest.TestCase):
                 self.assertEqual(cp1.checkpoint_id, "cp_001_synth")
 
                 res2, cp2 = session.run_stage(stage="floorplan", params={"CORE_UTILIZATION": 60})
-                self.assertIsNone(res2.input_variant)
+                self.assertEqual(res2.input_variant, cp1.variant)
                 self.assertEqual(cp2.parent_checkpoint_id, cp1.checkpoint_id)
 
                 # Roll back to synth without destroying cp2.
@@ -125,6 +125,41 @@ class TestSessionAndCheckpoints(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 session.run_stage(stage="floorplan")
 
+
+    def test_rerun_same_stage_creates_two_distinct_attempts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            flow = Path(tmp) / "flow"
+            backend = ORFSBackend(orfs_flow=flow, lock_path=Path(tmp) / "test.lock")
+            session = FlowSession.create(Path(tmp) / "s05", session_id="s05", backend=backend)
+            with patch("pdagent.execution.orfs_backend._load_orfs_env", return_value={}), \
+                 patch("pdagent.execution.orfs_backend.run_process_with_killpg", side_effect=_fake_stage_runner(flow)):
+                _, cp1 = session.run_stage(stage="synth")
+                res_a, cp_a = session.run_stage(stage="floorplan", params={"CORE_UTILIZATION": 60})
+                res_b, cp_b = session.run_stage(stage="floorplan", params={"CORE_UTILIZATION": 55})
+                self.assertEqual(res_a.status, "ok")
+                self.assertEqual(res_b.status, "ok")
+                self.assertNotEqual(res_a.variant, res_b.variant)
+                self.assertEqual(cp_a.verification_status, "unverified")
+                upgraded = session.ledger.set_verification_status(cp_b.checkpoint_id, "passed")
+                self.assertEqual(upgraded.verification_status, "passed")
+
+    def test_budget_exhaustion_emits_event_and_oscillation_persists(self) -> None:
+        from pdagent.correction import OscillationDetector
+        with tempfile.TemporaryDirectory() as tmp:
+            flow = Path(tmp) / "flow"
+            backend = ORFSBackend(orfs_flow=flow, lock_path=Path(tmp) / "test.lock")
+            session = FlowSession.create(Path(tmp) / "s06", session_id="s06", backend=backend)
+            with patch("pdagent.execution.orfs_backend._load_orfs_env", return_value={}), \
+                 patch("pdagent.execution.orfs_backend.run_process_with_killpg", side_effect=_fake_stage_runner(flow)):
+                res1, _ = session.run_stage(stage="synth")
+                session.mental_model.state["execution_budget"]["total_attempts_used"] = 10
+                res_stop, cp_stop = session.run_stage(stage="floorplan")
+                self.assertEqual(res_stop.status, "budget_exhausted")
+                self.assertIsNone(cp_stop)
+                events = session.mental_model.read_events()
+                self.assertTrue(any(e["event"] == "budget_exhausted" for e in events))
+                det = OscillationDetector.from_events(events)
+                self.assertTrue(det.is_duplicate_or_oscillating(OscillationDetector.fingerprint(None, "synth", res1.config_fingerprint)))
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-# pdagent v0.2 — Evidence-Driven Agentic AI for Physical Design
+# pdagent v1.0-dev — Evidence-Driven Agentic AI for Physical Design
 
 `pdagent` is a reproducible, open-source Agentic Physical Design framework built on [OpenROAD-flow-scripts (ORFS)](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts) and designed for **GitHub Codespaces Free Tier** (2-core, 8 GB RAM) with zero external framework bloat.
 
@@ -13,7 +13,6 @@
 - `pdagent/diagnostics.py`: Deterministic ~1.5 KB **Run Digest** (stage-by-stage WNS progression, top-5 OpenSTA paths with cell-vs-net delay split & `reg2reg`/`reg2out` classification, IO-adjusted `T*`, and bottleneck tags).
 - `pdagent/policy.py`: Code-enforced `PolicyEngine` (`R0_READ`, `R1_ANALYSIS`, `W1_SANDBOX_WRITE`, `W2_SHARED_WRITE`) + `SearchState` (dedupe, active bracket enforcement, regression revert, `force_exploit` after 2 no-progress runs, hard run budget).
 - `pdagent/state.py`: Atomic `runs/design_context.json` and append-only `runs/runs.jsonl`.
-- `knowledge/` + `pdagent/rag.py`: 24 Physical Design `.md` cards with applicability conditions, BM25 + optional ChromaDB hybrid retrieval, logging retrieved `doc_ids`.
 - `pdagent/tools.py` + `pdagent/agent.py`: Native tool-calling loop with strict non-bool type/range checks, terminal HITL `Approve [y/n]`, and offline `--replay`.
 - `pdagent/mcp_server.py` + `pdagent/mcp_inspector.py`: Genuine read-only **MCP JSON-RPC 2.0 stdio server** (`initialize`, `tools/list`, `tools/call`) sharing the global lock, plus allowlisted OpenROAD queries and `.webp` validation.
 - `pdagent/optimize.py`: 5-run sequential Fmax harness comparing **B1 `bisection`**, **B2 `secant`**, and **B3 `agent`**.
@@ -37,8 +36,8 @@ make test
 |---|---:|---:|---:|---|
 | v0.1 Agent *(legacy)* | 1 / 5 | `0.5875 ns` | `1702.13 MHz` | Blindly locked `abc_area=0` from RAG |
 | **B1 `bisection`** | 2 / 5 | `0.4468 ns` | `2238.14 MHz` | Default knobs, ignores slack magnitude |
-| **B2 `secant` (v0.2)** | 4 / 5 | **`0.4276 ns`** | **`2338.63 MHz`** | Slack-guided period steps (+0.47 ps margin) |
-| **B3 `agent` (v0.2)** | **5 / 5** | **`0.4621 ns`** | **`2164.03 MHz`** | +462 MHz over v0.1; Run Digest hypotheses + `force_exploit` (-1.0 ps pred error) |
+| **B2 `secant` (v1.0-dev)** | 4 / 5 | **`0.4276 ns`** | **`2338.63 MHz`** | Slack-guided period steps (+0.47 ps margin) |
+| **B3 `agent` (v1.0-dev)** | **5 / 5** | **`0.4621 ns`** | **`2164.03 MHz`** | +462 MHz over v0.1; Run Digest hypotheses + `force_exploit` (-1.0 ps pred error) |
 
 On a tiny, low-headroom block like `gcd`, deterministic slack-guided `secant` (B2) sets a strong ceiling in 5 runs because every run tightens clock period directly, whereas the evidence-driven agent spends initial runs exploring physical knobs (`place_density_lb_addon`) before tightening—confirming why strong numerical baselines (B2) and strict policy guardrails are essential in Agentic EDA.
 

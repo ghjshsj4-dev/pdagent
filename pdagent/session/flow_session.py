@@ -91,14 +91,15 @@ class FlowSession:
         parent_checkpoint_id: str | None = None,
         metrics: dict[str, Any] | None = None,
         timeout_s: int | None = None,
+        verification_status: str = "unverified",
     ) -> tuple[StageExecutionResult, CheckpointRecord | None]:
         spec = get_stage_spec(stage)
         state = self.mental_model.state
         budget = state["execution_budget"]
         if budget["total_attempts_used"] >= budget["max_total_attempts"]:
-            raise RuntimeError(
-                f"Execution budget exhausted ({budget['total_attempts_used']}/{budget['max_total_attempts']})."
-            )
+            msg = f"Execution budget exhausted ({budget['total_attempts_used']}/{budget['max_total_attempts']})."
+            self.mental_model.append_event("budget_exhausted", stage=stage, branch_id=self.active_branch_id, error=msg)
+            return StageExecutionResult(stage=stage, platform=state["design"]["platform"], design=state["design"]["design"], variant="", input_variant=None, config_fingerprint="", command=[], returncode=1, status="budget_exhausted", duration_s=0.0, odb_path=None, odb_sha256=None, sdc_path=None, sdc_sha256=None, results_dir="", log_dir="", output_tail="", fidelity=spec.fidelity, is_full_foundry_signoff=False, error=msg), None
 
         # Resolve parent checkpoint for stages after synth.
         parent_cp: CheckpointRecord | None = None
@@ -115,10 +116,9 @@ class FlowSession:
         attempt_id = f"attempt_{attempt_num:03d}"
         branch_id = self.active_branch_id
         session_id = state["session_id"]
-        variant = f"{session_id}_{branch_id}"
-        is_cross_variant = parent_cp is not None and parent_cp.variant != variant
-        input_variant = parent_cp.variant if is_cross_variant else None
-        use_do_target = is_cross_variant
+        variant = f"{session_id}_a{attempt_num:03d}"
+        input_variant = parent_cp.variant if parent_cp is not None else None
+        use_do_target = parent_cp is not None
 
         state["stages"][stage]["status"] = "running"
         state["stages"][stage]["last_attempt_id"] = attempt_id
@@ -167,7 +167,7 @@ class FlowSession:
                 attempt_id=attempt_id,
                 parent_checkpoint_id=parent_cp.checkpoint_id if parent_cp else None,
                 metrics=metrics or {},
-                verification_status="passed",
+                verification_status=verification_status,
             )
             state["stages"][stage].update({
                 "status": "passed",
@@ -184,6 +184,8 @@ class FlowSession:
                 attempt_id=attempt_id,
                 checkpoint_id=cp.checkpoint_id,
                 odb_sha256=cp.odb_sha256,
+                parent_checkpoint_id=parent_cp.checkpoint_id if parent_cp else None,
+                config_fingerprint=res.config_fingerprint,
             )
         else:
             state["stages"][stage].update({
@@ -198,6 +200,8 @@ class FlowSession:
                 branch_id=branch_id,
                 attempt_id=attempt_id,
                 error=res.error,
+                parent_checkpoint_id=parent_cp.checkpoint_id if parent_cp else None,
+                config_fingerprint=res.config_fingerprint,
             )
         return res, cp
 

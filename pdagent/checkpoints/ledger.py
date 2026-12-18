@@ -42,6 +42,7 @@ class CheckpointRecord:
     is_full_foundry_signoff: bool
     metrics: dict[str, Any] = field(default_factory=dict)
     verification_status: str = "unverified"  # "passed" | "failed" | "unverified"
+    archived: bool = False
     created_at: str = field(default_factory=_utc_now)
 
     def to_dict(self) -> dict[str, Any]:
@@ -59,6 +60,8 @@ class BranchRecord:
     parent_checkpoint_id: str | None
     reason: str
     status: str = "active"  # "active" | "rolled_back" | "superseded" | "rejected"
+    label: str = ""
+    is_golden: bool = False
     created_at: str = field(default_factory=_utc_now)
 
     def to_dict(self) -> dict[str, Any]:
@@ -94,7 +97,7 @@ class CheckpointLedger:
         atomic_write_json(
             self.ledger_path,
             {
-                "schema_version": "0.9.0",
+                "schema_version": "1.0.0",
                 "checkpoints": [c.to_dict() for c in self._checkpoints.values()],
                 "branches": [b.to_dict() for b in self._branches.values()],
             },
@@ -197,3 +200,27 @@ class CheckpointLedger:
             if actual_sdc != cp.sdc_sha256:
                 errors.append(f"SDC hash mismatch for {cp.checkpoint_id}")
         return (len(errors) == 0), errors
+
+    def set_verification_status(self, checkpoint_id: str, status: str) -> CheckpointRecord:
+        if status not in ("unverified", "passed", "failed"):
+            raise ValueError(f"Invalid verification status: {status!r}")
+        cp = self.get_checkpoint(checkpoint_id)
+        updated = CheckpointRecord.from_dict({**cp.to_dict(), "verification_status": status})
+        self._checkpoints[checkpoint_id] = updated
+        self._save()
+        return updated
+
+    def archive_checkpoint(self, checkpoint_id: str) -> CheckpointRecord:
+        cp = self.get_checkpoint(checkpoint_id)
+        updated = CheckpointRecord.from_dict({**cp.to_dict(), "archived": True})
+        self._checkpoints[checkpoint_id] = updated
+        self._save()
+        return updated
+
+    def promote_branch(self, branch_id: str) -> BranchRecord:
+        if branch_id not in self._branches:
+            raise KeyError(f"Branch not found: {branch_id!r}")
+        for bid, br in list(self._branches.items()):
+            self._branches[bid] = BranchRecord.from_dict({**br.to_dict(), "is_golden": bid == branch_id})
+        self._save()
+        return self._branches[branch_id]
