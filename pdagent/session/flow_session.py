@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 from typing import Any
 
 from pdagent.checkpoints.ledger import BranchRecord, CheckpointLedger, CheckpointRecord
@@ -117,8 +118,16 @@ class FlowSession:
         branch_id = self.active_branch_id
         session_id = state["session_id"]
         variant = f"{session_id}_a{attempt_num:03d}"
-        input_variant = parent_cp.variant if parent_cp is not None else None
+        input_variant = None
         use_do_target = parent_cp is not None
+        if parent_cp is not None:
+            dest_dir = self.backend.orfs_flow / "results" / state["design"]["platform"] / state["design"]["design"] / variant
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            for src_path in (parent_cp.odb_path, parent_cp.sdc_path):
+                if src_path and Path(src_path).is_file():
+                    dst = dest_dir / Path(src_path).name
+                    if not dst.exists():
+                        shutil.copy2(src_path, dst)
 
         state["stages"][stage]["status"] = "running"
         state["stages"][stage]["last_attempt_id"] = attempt_id

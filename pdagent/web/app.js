@@ -120,7 +120,9 @@ function renderMissionLog() {
     }
     if (ev.event === "approval_requested") {
       const c = ev.change;
-      return `<div class="card approval"><div class="card-title"><span>Approval Needed · ${c.kind.toUpperCase()}</span><button class="btn-primary" data-approve-change="${c.change_id}">Approve ${c.kind}</button></div><div>${c.rationale}</div><div class="muted">Params: ${JSON.stringify(c.params_delta)} · Cost: ~${c.est_cost_stages} stages</div></div>`;
+      const isActionable = c.kind === "retry" || c.kind === "rollback";
+      const btn = isActionable ? `<button class="btn-primary" data-approve-change="${c.change_id}">Approve ${c.kind}</button>` : `<span class="badge-fail">Manual review</span>`;
+      return `<div class="card approval"><div class="card-title"><span>${isActionable ? "Approval Needed" : "Action Stopped"} · ${c.kind.toUpperCase()}</span>${btn}</div><div>${c.rationale}</div><div class="muted">Params: ${JSON.stringify(c.params_delta)} · Cost: ~${c.est_cost_stages} stages</div></div>`;
     }
     if (ev.event === "signoff_judged") {
       return `<div class="card"><div class="card-title"><span>Signoff Judge · ${ev.checkpoint_id}</span><span class="badge-${ev.verification_status === "passed" ? "pass" : "fail"}">${ev.verification_status}</span></div></div>`;
