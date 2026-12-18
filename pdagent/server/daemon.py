@@ -127,7 +127,8 @@ class PDAgentDaemon:
                     shell = OpenROADShell()
                     shell.load_checkpoint(cp)
                     self._shells[key] = shell
-            out = shell.query(command)
+            res_q = shell.query(command)
+            out = res_q.output if hasattr(res_q, "output") else (res_q.get("output", str(res_q)) if isinstance(res_q, dict) else str(res_q))
             dur = round(time.monotonic() - t0, 4)
             payload = {"session_id": session_id, "checkpoint_id": checkpoint_id, "command": command, "output": out, "duration_s": dur}
             self.bus.publish("tcl_executed", **payload)
