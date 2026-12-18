@@ -45,9 +45,11 @@ async function loadSession(sid) {
   const d = state.data.state.design;
   $("designBadge").textContent = `${d.design} / ${d.platform}`;
   $("branchCount").textContent = `${state.data.branches.length} branch${state.data.branches.length === 1 ? "" : "es"}`;
+  $("sessionSelect").value = state.sid;
   if (!state.selectedCp && state.data.checkpoints.length) {
     state.selectedCp = state.data.checkpoints[state.data.checkpoints.length - 1].checkpoint_id;
   }
+  if (state.selectedCp) { $("activeCpBadge").textContent = `Selected: ${state.selectedCp}`; $("tclPrompt").textContent = `${state.selectedCp}>`; }
   renderFlowMap();
   renderMissionLog();
   renderInspector();
@@ -118,11 +120,19 @@ function renderMissionLog() {
     if (ev.event === "incident_opened") {
       return `<div class="card incident"><div class="card-title"><span>Incident in ${ev.incident.stage}</span><span class="badge-fail">${(ev.incident.error_codes || []).join(", ")}</span></div><div class="muted">Category: ${ev.category} · Upstream: ${ev.upstream_stage || "local"}</div></div>`;
     }
+    if (ev.event === "diagnosis_posted") {
+      const rc = ev.root_cause;
+      const chips = (rc.evidence || []).map((x) => `<span class="chip">${x}</span>`).join(" ");
+      return `<div class="card plan"><div class="card-title"><span>Diagnosis · ${rc.category}</span><span class="muted">${Math.round((rc.confidence || 0) * 100)}% conf</span></div><div>${rc.hypothesis}</div><div style="margin-top:4px">${chips}</div></div>`;
+    }
     if (ev.event === "approval_requested") {
-      const c = ev.change;
-      const isActionable = c.kind === "retry" || c.kind === "rollback";
-      const btn = isActionable ? `<button class="btn-primary" data-approve-change="${c.change_id}">Approve ${c.kind}</button>` : `<span class="badge-fail">Manual review</span>`;
-      return `<div class="card approval"><div class="card-title"><span>${isActionable ? "Approval Needed" : "Action Stopped"} · ${c.kind.toUpperCase()}</span>${btn}</div><div>${c.rationale}</div><div class="muted">Params: ${JSON.stringify(c.params_delta)} · Cost: ~${c.est_cost_stages} stages</div></div>`;
+      const opts = (ev.options && ev.options.length) ? ev.options : [ev.change];
+      const rows = opts.map((c) => {
+        const ok = c.kind === "retry" || c.kind === "rollback";
+        const btn = ok ? `<button class="btn-primary" data-approve-change="${c.change_id}">Approve ${c.kind}</button>` : `<span class="badge-fail">Manual review</span>`;
+        return `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #30363d;display:flex;justify-content:space-between;align-items:center;gap:8px"><div><div>${c.rationale}</div><div class="muted">Params: ${JSON.stringify(c.params_delta)} · ~${c.est_cost_stages} stages</div></div>${btn}</div>`;
+      }).join("");
+      return `<div class="card approval"><div class="card-title"><span>Strategist Proposal</span><span class="muted">${ev.envelope_reason || ""}</span></div>${rows}</div>`;
     }
     if (ev.event === "signoff_judged") {
       return `<div class="card"><div class="card-title"><span>Signoff Judge · ${ev.checkpoint_id}</span><span class="badge-${ev.verification_status === "passed" ? "pass" : "fail"}">${ev.verification_status}</span></div></div>`;
@@ -164,7 +174,7 @@ async function renderInspector() {
 function connectSSE() {
   const es = new EventSource("/api/v1/events");
   es.onmessage = () => {};
-  ["session_ready", "plan_proposed", "plan_approved", "stage_started", "stage_finished", "incident_opened", "approval_requested", "signoff_judged", "run_completed", "run_stopped", "tcl_executed"].forEach((evName) => {
+  ["session_ready", "plan_proposed", "plan_approved", "stage_started", "stage_finished", "incident_opened", "diagnosis_posted", "approval_requested", "signoff_judged", "run_completed", "run_stopped", "tcl_executed"].forEach((evName) => {
     es.addEventListener(evName, (e) => {
       const ev = JSON.parse(e.data);
       $("eventLog").textContent += `[${ev.id}] ${ev.event} ${ev.stage || ev.checkpoint_id || ""}\n`;

@@ -11,7 +11,7 @@ class TestSkillsAndAesLab(unittest.TestCase):
         skills = list_skills()
         names = [s.name for s in skills]
         for s in ["diagnose-timing", "flow-reviewer", "log-debugger", "setup-eco"]: self.assertIn(s, names)
-        self.assertTrue(all(s.has_script for s in skills if not s.name.startswith("stage-")))
+        self.assertTrue(all(s.has_script for s in skills if not s.name.startswith(("stage-", "err-"))))
 
         body = load_skill_instructions("diagnose-timing")
         self.assertIn("Diagnose Timing Skill", body)

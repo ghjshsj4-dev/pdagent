@@ -11,6 +11,7 @@ from pdagent.execution.stage_catalog import STAGE_ORDER
 from pdagent.server.bus import EventBus
 from pdagent.session.flow_session import FlowSession
 from pdagent.v1.contracts import ChangeSet, FlowPlan, GateResult, Incident, STAGE_UI_NAMES
+from pdagent.v1.diagnostician import Diagnostician, Strategist
 from pdagent.v1.planner import Planner
 
 
@@ -123,38 +124,25 @@ class Conductor:
                 )
                 continue
 
-            # Failure -> Incident -> CorrectionEngine -> ChangeSet -> Envelope check
+            # Failure -> Incident -> Diagnostician -> ranked Strategist -> Envelope check
             fc = classify_failure(st, res.output_tail or (res.error or ""), log_dir=res.log_dir)
             inc = Incident(f"inc_{uuid.uuid4().hex[:6]}", f"attempt_{len(session.mental_model.state['attempts']):03d}", st, [fc.code], [res.log_dir] if res.log_dir else [], (res.output_tail or "")[-400:])
             self._emit(sid, "incident_opened", incident=inc.to_dict(), category=fc.category, upstream_stage=fc.upstream_root_cause_stage)
 
-            det = OscillationDetector.from_events(session.mental_model.read_events())
-            dec = CorrectionEngine(detector=det).decide(session=session, stage=st, log_text=res.output_tail or "", current_params=knobs, log_dir=res.log_dir)
-            kind = {"local_retry": "retry", "global_rollback": "rollback", "stop": "stop"}.get(dec.action, "escalate")
-            base_cp = None
-            if kind == "rollback" and dec.target_stage:
-                t_idx = STAGE_ORDER.index(dec.target_stage)
-                parent_st = STAGE_ORDER[t_idx - 1] if t_idx > 0 else None
-                p_cp = session.latest_checkpoint(parent_st) if parent_st else None
-                base_cp = p_cp.checkpoint_id if p_cp else None
+            rc, skill = Diagnostician().diagnose(inc, log_dir=res.log_dir)
+            self._emit(sid, "diagnosis_posted", root_cause=rc.to_dict(), skill=skill["name"] if skill else None)
 
-            cs = ChangeSet(
-                change_id=f"chg_{uuid.uuid4().hex[:6]}",
-                kind=kind,
-                target_stage=dec.target_stage,
-                base_checkpoint_id=base_cp,
-                params_delta=dict(dec.suggested_params),
-                est_cost_stages=len(stages) - idx if kind == "retry" else len(STAGE_ORDER) - (STAGE_ORDER.index(dec.target_stage) if dec.target_stage in STAGE_ORDER else idx),
-                rationale=dec.reason,
-            )
-            inside, reason = plan.envelope.is_inside(cs)
-            cs.inside_envelope = inside and kind in ("retry", "rollback")
-            if cs.inside_envelope:
-                self._emit(sid, "change_auto_applied", change=cs.to_dict(), reason=reason)
-                return self._apply_change(session, plan, cs)
-            self.pending_changes[cs.change_id] = (plan, cs)
-            self._emit(sid, "approval_requested", change=cs.to_dict(), envelope_reason=reason)
-            return {"status": "awaiting_approval", "change_id": cs.change_id, "incident": inc.to_dict()}
+            options = Strategist().propose(session=session, incident=inc, root_cause=rc, current_knobs=knobs, target_end_stage=plan.stages[-1])
+            primary = options[0]
+            inside, reason = plan.envelope.is_inside(primary)
+            primary.inside_envelope = inside and primary.kind in ("retry", "rollback")
+            if primary.inside_envelope:
+                self._emit(sid, "change_auto_applied", change=primary.to_dict(), reason=reason)
+                return self._apply_change(session, plan, primary)
+            for opt in options:
+                self.pending_changes[opt.change_id] = (plan, opt)
+            self._emit(sid, "approval_requested", change=primary.to_dict(), options=[o.to_dict() for o in options], envelope_reason=reason)
+            return {"status": "awaiting_approval", "change_id": primary.change_id, "options": [o.to_dict() for o in options], "incident": inc.to_dict()}
 
         plan.status = "completed"
         last_cp = session.latest_checkpoint()
