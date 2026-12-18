@@ -124,7 +124,7 @@ class PDAgentDaemon:
             with self._lock:
                 shell = self._shells.get(key)
                 if shell is None:
-                    shell = OpenROADShell(mode="READ_ONLY")
+                    shell = OpenROADShell()
                     shell.load_checkpoint(cp)
                     self._shells[key] = shell
             out = shell.query(command)
