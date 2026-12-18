@@ -219,6 +219,20 @@ $("composerForm").addEventListener("submit", async (e) => {
     return;
   }
   const low = txt.toLowerCase();
+  if (low.startsWith("/fork ")) {
+    const toks = txt.split(/\s+/);
+    const stage = toks[1];
+    const params = {};
+    toks.slice(2).forEach((kv) => { const [k, v] = kv.split("="); if (k && v) params[k] = isNaN(Number(v)) ? v : Number(v); });
+    await api(`/api/v1/sessions/${state.sid}/fork`, { stage, params });
+    await loadSession(state.sid);
+    return;
+  }
+  if (low.startsWith("/eco") && state.selectedCp) {
+    const ecoCmd = txt.slice(4).trim() || "repair_timing -setup";
+    await api(`/api/v1/sessions/${state.sid}/eco`, { checkpoint_id: state.selectedCp, eco_tcl: ecoCmd });
+    return;
+  }
   if (low.startsWith("/compare ")) {
     const [, a, b] = txt.split(/\s+/);
     if (a && b) { await api(`/api/v1/sessions/${state.sid}/compare`, { cp_a: a, cp_b: b }); await loadSession(state.sid); return; }

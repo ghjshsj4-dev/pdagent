@@ -48,5 +48,11 @@ Total                  2.10e-03   1.75e-03   1.50e-04   4.00e-03 100.0%
             self.assertAlmostEqual(comp["rows"][0]["delta"], 0.15)
 
 
+    def test_eco_wns_tns_parser(self) -> None:
+        from pdagent.v1.eco_operator import _parse_wns_tns
+        wns, tns = _parse_wns_tns("wns max -0.15\ntns max -6.31\n")
+        self.assertAlmostEqual(wns, -0.15)
+        self.assertAlmostEqual(tns, -6.31)
+
 if __name__ == "__main__":
     unittest.main()

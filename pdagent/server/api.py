@@ -158,6 +158,12 @@ def make_handler(daemon: PDAgentDaemon, web_dir: Path | None = None):
                     if action == "analyze":
                         self._send_json(daemon.analyze_checkpoint(sid, checkpoint_id=str(body["checkpoint_id"]), question=str(body.get("question", "Analyze timing and power"))), 200)
                         return
+                    if action == "fork":
+                        self._send_json(daemon.fork_async(sid, stage=str(body["stage"]), params=body.get("params") or {}), 202)
+                        return
+                    if action == "eco":
+                        self._send_json(daemon.run_eco_async(sid, checkpoint_id=str(body["checkpoint_id"]), eco_tcl=str(body.get("eco_tcl", "repair_timing -setup"))), 202)
+                        return
                     if action == "compare":
                         self._send_json(daemon.compare_session_checkpoints(sid, cp_a=str(body["cp_a"]), cp_b=str(body["cp_b"])), 200)
                         return

@@ -15,6 +15,7 @@ from pdagent.server.governor import JobScheduler, MemoryGovernor
 from pdagent.session.flow_session import FlowSession
 from pdagent.v1.analyst import Analyst, compare_checkpoints
 from pdagent.v1.conductor import Conductor
+from pdagent.v1.eco_operator import ECOOperator
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
@@ -128,7 +129,7 @@ class PDAgentDaemon:
                     shell.load_checkpoint(cp)
                     self._shells[key] = shell
             res_q = shell.query(command)
-            out = res_q.output if hasattr(res_q, "output") else (res_q.get("output", str(res_q)) if isinstance(res_q, dict) else str(res_q))
+            out = res_q.stdout if hasattr(res_q, "stdout") else (res_q.output if hasattr(res_q, "output") else (res_q.get("stdout", res_q.get("output", str(res_q))) if isinstance(res_q, dict) else str(res_q)))
             dur = round(time.monotonic() - t0, 4)
             payload = {"session_id": session_id, "checkpoint_id": checkpoint_id, "command": command, "output": out, "duration_s": dur}
             self.bus.publish("tcl_executed", **payload)
@@ -180,3 +181,27 @@ class PDAgentDaemon:
         ev = self.bus.publish("comparison_posted", session_id=session_id, comparison=comp)
         self.conductor.mission_logs.setdefault(session_id, []).append(ev)
         return comp
+
+    def fork_async(self, session_id: str, *, stage: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        sess = self.get_or_create_session(session_id)
+        from pdagent.execution.stage_catalog import STAGE_ORDER
+        idx = STAGE_ORDER.index(stage)
+        parent_cp = sess.latest_checkpoint(STAGE_ORDER[idx - 1]) if idx > 0 else None
+        if parent_cp is None:
+            raise ValueError(f"No parent checkpoint available before {stage!r}")
+        sess.rollback_to_checkpoint(parent_cp.checkpoint_id, reason=f"Manual fork at {stage} with {params or {}}")
+        plan = self.conductor.propose_plan(sess, f"Fork from {stage} to signoff with {params or {}}", mode="guided")
+        plan.stages = list(STAGE_ORDER[idx:])
+        plan.knobs.update(params or {})
+        self.scheduler.submit_heavy(f"{session_id}:fork:{stage}", self.conductor.execute_plan, sess, plan.plan_id)
+        return {"status": "queued", "plan_id": plan.plan_id, "branch_id": sess.active_branch_id}
+
+    def run_eco_async(self, session_id: str, *, checkpoint_id: str, eco_tcl: str = "repair_timing -setup") -> dict[str, Any]:
+        sess = self.get_or_create_session(session_id)
+        def _exec():
+            out = ECOOperator().run_setup_eco(session=sess, base_checkpoint_id=checkpoint_id, eco_tcl=eco_tcl)
+            ev = self.bus.publish("comparison_posted", session_id=session_id, comparison={"cp_a": checkpoint_id, "cp_b": out.get("new_checkpoint_id") or "eco_failed", "rows": out["rows"]})
+            self.conductor.mission_logs.setdefault(session_id, []).append(ev)
+            return out
+        self.scheduler.submit_heavy(f"{session_id}:eco:{checkpoint_id}", _exec)
+        return {"status": "queued", "checkpoint_id": checkpoint_id, "eco_tcl": eco_tcl}
