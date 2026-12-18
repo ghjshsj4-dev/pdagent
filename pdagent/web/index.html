@@ -27,9 +27,13 @@
   </header>
 
   <main class="workspace">
-    <aside class="pane flow-pane">
-      <div class="pane-head"><span>Flow Map</span><span id="branchCount" class="muted">1 branch</span></div>
-      <div id="flowGraph" class="flow-graph"></div>
+    <aside class="pane mission-pane">
+      <div class="pane-head"><span>Mission Log</span><span id="activeCpBadge" class="muted">No checkpoint</span></div>
+      <div id="missionLog" class="mission-log"></div>
+      <form id="composerForm" class="composer">
+        <input id="goalInput" type="text" autocomplete="off" placeholder="Type a goal, question, /eco, or /fork floorplan CORE_UTILIZATION=45..." />
+        <button type="submit" id="sendBtn" class="btn-primary">Send</button>
+      </form>
     </aside>
 
     <section class="pane canvas-pane">
@@ -50,13 +54,9 @@
       <div id="inspectorBody" class="inspector-body"></div>
     </section>
 
-    <aside class="pane mission-pane">
-      <div class="pane-head"><span>Mission Log</span><span id="activeCpBadge" class="muted">No checkpoint</span></div>
-      <div id="missionLog" class="mission-log"></div>
-      <form id="composerForm" class="composer">
-        <input id="goalInput" type="text" autocomplete="off" placeholder="Goal, question, /eco, /fork floorplan CORE_UTILIZATION=45..." />
-        <button type="submit" class="btn-primary">Send</button>
-      </form>
+    <aside class="pane flow-pane">
+      <div class="pane-head"><span>Flow Map</span><span id="branchCount" class="muted">1 branch</span></div>
+      <div id="flowGraph" class="flow-graph"></div>
     </aside>
   </main>
 

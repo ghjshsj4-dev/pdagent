@@ -13,7 +13,7 @@ button:hover { border-color:var(--accent); }
 .pill { padding:2px 8px; border-radius:12px; background:#21262d; border:1px solid var(--border); font-size:12px; }
 .pill-run { border-color:var(--run); color:var(--run); } .pill-ok { border-color:var(--ok); color:var(--ok); } .pill-err { border-color:var(--err); color:var(--err); }
 .meter { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; color:var(--muted); }
-.workspace { flex:1; display:grid; grid-template-columns:200px minmax(0,1fr) 360px; min-height:0; overflow:hidden; }
+.workspace { flex:1; display:grid; grid-template-columns:430px minmax(0,1fr) 180px; min-height:0; overflow:hidden; }
 .pane { display:flex; flex-direction:column; border-right:1px solid var(--border); min-height:0; min-width:0; overflow:hidden; position:relative; }
 .pane:last-child { border-right:none; }
 .pane-head { min-height:36px; padding:4px 10px; background:var(--panel); border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; font-weight:600; font-size:12px; gap:8px; flex-wrap:wrap; }
@@ -38,7 +38,8 @@ button:hover { border-color:var(--accent); }
 .card.approval { border-left:3px solid var(--warn); background:#1c1912; }
 .card-title { font-weight:600; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center; }
 .chip { display:inline-block; padding:1px 7px; border-radius:10px; font-family:ui-monospace,monospace; font-size:11px; background:#21262d; border:1px solid var(--border); color:var(--accent); cursor:pointer; }
-.composer { display:flex; gap:6px; padding:8px; border-top:1px solid var(--border); background:var(--panel); }
+.composer { display:flex; gap:8px; padding:10px; border-top:1px solid var(--border); background:var(--panel); }
+.composer input { padding:8px 10px; font-size:13px; }
 .composer input { flex:1; }
 .tabs { display:flex; gap:4px; }
 .tab,.dtab { background:transparent; border:none; border-bottom:2px solid transparent; border-radius:0; padding:6px 8px; color:var(--muted); font-size:12px; }

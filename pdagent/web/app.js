@@ -59,7 +59,7 @@ function renderFlowMap() {
   const branches = state.data.branches;
   const cps = state.data.checkpoints;
   const attempts = state.data.state.attempts || [];
-  const rowH = 54, colW = 46, padL = 112, padT = 28;
+  const rowH = 52, colW = 34, padL = 104, padT = 24;
   const w = padL + Math.max(1, branches.length) * colW + 24;
   const h = padT + STAGES.length * rowH + 16;
   const bIdx = Object.fromEntries(branches.map((b, i) => [b.branch_id, i]));
@@ -223,6 +223,9 @@ $("composerForm").addEventListener("submit", async (e) => {
   const txt = $("goalInput").value.trim();
   if (!txt) return;
   $("goalInput").value = "";
+  $("sendBtn").disabled = true;
+  $("missionLog").innerHTML += `<div class="card user-prompt-card" style="border-left:3px solid #8b949e"><div class="card-title"><span>You</span><span class="muted">Working...</span></div><div>${txt}</div></div>`;
+  $("missionLog").scrollTop = $("missionLog").scrollHeight;
   try {
   if (txt.startsWith("/stop")) { await api(`/api/v1/sessions/${state.sid}/stop`, {}); return; }
   if (txt.startsWith("/tcl ") && state.selectedCp) {
@@ -258,6 +261,8 @@ $("composerForm").addEventListener("submit", async (e) => {
   await loadSession(state.sid);
   } catch (err) {
     $("missionLog").innerHTML += `<div class="card incident"><div class="card-title"><span>Request Error</span></div><div>${err.message}</div></div>`;
+  } finally {
+    $("sendBtn").disabled = false;
   }
 });
 
