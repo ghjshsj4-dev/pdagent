@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>pdagent v1.0 — Physical Design Cockpit</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="tb-left">
+      <span class="brand">pdagent <small>v1.0</small></span>
+      <select id="sessionSelect" title="Active session"></select>
+      <button id="newSessionBtn" class="btn-ghost" title="Create session">+ New</button>
+      <span id="designBadge" class="pill">gcd / nangate45</span>
+      <span id="statusPill" class="pill pill-idle">Idle</span>
+    </div>
+    <div class="tb-right">
+      <select id="modeSelect" title="Autonomy envelope">
+        <option value="guided">Guided</option>
+        <option value="supervised">Supervised</option>
+        <option value="autonomous">Autonomous</option>
+      </select>
+      <span id="resMeter" class="meter">RAM -- · Disk -- · Lock: free</span>
+      <button id="stopBtn" class="btn-stop">Stop</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="pane flow-pane">
+      <div class="pane-head"><span>Flow Map</span><span id="branchCount" class="muted">1 branch</span></div>
+      <div id="flowGraph" class="flow-graph"></div>
+    </aside>
+
+    <section class="pane mission-pane">
+      <div class="pane-head"><span>Mission Log</span><span id="activeCpBadge" class="muted">No checkpoint selected</span></div>
+      <div id="missionLog" class="mission-log"></div>
+      <form id="composerForm" class="composer">
+        <input id="goalInput" type="text" autocomplete="off" placeholder="Describe your PD goal (e.g. Run synthesis to signoff at 55% utilization) or /tcl report_wns..." />
+        <button type="submit" class="btn-primary">Plan</button>
+      </form>
+    </section>
+
+    <aside class="pane inspector-pane">
+      <div class="pane-head tabs">
+        <button class="tab active" data-tab="layout">Layout</button>
+        <button class="tab" data-tab="qor">QoR &amp; Gates</button>
+        <button class="tab" data-tab="files">Artifacts</button>
+      </div>
+      <div id="inspectorBody" class="inspector-body"></div>
+    </aside>
+  </main>
+
+  <footer class="console-dock" id="consoleDock">
+    <div class="dock-head">
+      <div class="tabs">
+        <button class="dtab active" data-dtab="orfs">ORFS Command &amp; Log</button>
+        <button class="dtab" data-dtab="tcl">OpenROAD Tcl <span class="badge-ro">READ_ONLY</span></button>
+        <button class="dtab" data-dtab="events">Event Stream</button>
+      </div>
+      <button id="toggleDockBtn" class="btn-ghost">Collapse</button>
+    </div>
+    <div id="dockBody" class="dock-body">
+      <div id="dtab-orfs" class="dpanel active"><pre id="orfsLog" class="term">Waiting for stage execution...</pre></div>
+      <div id="dtab-tcl" class="dpanel">
+        <pre id="tclOut" class="term">Select a checkpoint in the Flow Map to run read-only OpenROAD Tcl queries (~35ms).</pre>
+        <form id="tclForm" class="tcl-bar">
+          <span id="tclPrompt" class="tcl-prompt">openroad&gt;</span>
+          <input id="tclInput" type="text" placeholder="report_wns | report_tns | report_design_area | report_checks -path_delay max" />
+          <button type="submit" class="btn-primary">Run Tcl</button>
+        </form>
+      </div>
+      <div id="dtab-events" class="dpanel"><pre id="eventLog" class="term"></pre></div>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,218 @@
+const STAGES = [
+  ["synth", "Synthesis"], ["floorplan", "Floorplan & PDN"], ["place", "Placement"],
+  ["cts", "Clock tree"], ["route", "Routing"], ["finish", "Signoff"],
+];
+let state = { sid: "gcd_01", data: null, selectedCp: null, tab: "layout", dtab: "orfs" };
+const $ = (id) => document.getElementById(id);
+
+async function api(path, body = null) {
+  const opts = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+  const r = await fetch(path, opts);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+async function init() {
+  const { sessions } = await api("/api/v1/sessions");
+  if (!sessions.length) await api("/api/v1/sessions", { session_id: "gcd_01", design: "gcd", platform: "nangate45" });
+  await refreshSessions();
+  await loadSession(state.sid);
+  connectSSE();
+  setInterval(pollHealth, 3000);
+  pollHealth();
+}
+
+async function refreshSessions() {
+  const { sessions } = await api("/api/v1/sessions");
+  if (sessions.length && !sessions.includes(state.sid)) state.sid = sessions[0];
+  $("sessionSelect").innerHTML = sessions.map((s) => `<option value="${s}" ${s === state.sid ? "selected" : ""}>${s}</option>`).join("");
+}
+
+async function pollHealth() {
+  try {
+    const h = await api("/api/v1/health");
+    $("resMeter").textContent = `RAM ${h.mem_available_mb}/${h.mem_total_mb}MB · Disk ${h.disk_free_gb}GB free · Lock: ${h.heavy_busy ? h.heavy_owner : "free"}`;
+    const sp = $("statusPill");
+    sp.textContent = h.heavy_busy ? `Running: ${h.heavy_owner}` : "Idle";
+    sp.className = "pill " + (h.heavy_busy ? "pill-run" : "pill-idle");
+  } catch {}
+}
+
+async function loadSession(sid) {
+  state.sid = sid;
+  state.data = await api(`/api/v1/sessions/${sid}/state`);
+  const d = state.data.state.design;
+  $("designBadge").textContent = `${d.design} / ${d.platform}`;
+  $("branchCount").textContent = `${state.data.branches.length} branch${state.data.branches.length === 1 ? "" : "es"}`;
+  if (!state.selectedCp && state.data.checkpoints.length) {
+    state.selectedCp = state.data.checkpoints[state.data.checkpoints.length - 1].checkpoint_id;
+  }
+  renderFlowMap();
+  renderMissionLog();
+  renderInspector();
+}
+
+function renderFlowMap() {
+  const branches = state.data.branches;
+  const cps = state.data.checkpoints;
+  const attempts = state.data.state.attempts || [];
+  const rowH = 54, colW = 46, padL = 112, padT = 28;
+  const w = padL + Math.max(1, branches.length) * colW + 24;
+  const h = padT + STAGES.length * rowH + 16;
+  const bIdx = Object.fromEntries(branches.map((b, i) => [b.branch_id, i]));
+  const cpMap = Object.fromEntries(cps.map((c) => [c.checkpoint_id, c]));
+  let svg = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`;
+  branches.forEach((b, i) => {
+    const x = padL + i * colW;
+    svg += `<text x="${x}" y="14" text-anchor="middle" fill="#8b949e" font-size="11">b${i + 1}</text>`;
+    if (b.parent_checkpoint_id && cpMap[b.parent_checkpoint_id]) {
+      const p = cpMap[b.parent_checkpoint_id];
+      const px = padL + (bIdx[p.branch_id] ?? 0) * colW;
+      const py = padT + STAGES.findIndex(([k]) => k === p.stage) * rowH;
+      svg += `<path d="M ${px} ${py} C ${px} ${py + 26}, ${x} ${py + 10}, ${x} ${py + rowH}" fill="none" stroke="#d29922" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+    }
+  });
+  STAGES.forEach(([key, label], r) => {
+    const y = padT + r * rowH;
+    svg += `<text x="8" y="${y + 4}" fill="#c9d1d9" font-size="12">${label}</text>`;
+    branches.forEach((b, c) => {
+      const x = padL + c * colW;
+      if (r < STAGES.length - 1) svg += `<line x1="${x}" y1="${y}" x2="${x}" y2="${y + rowH}" stroke="#30363d" stroke-width="1.5"/>`;
+      const cp = [...cps].reverse().find((item) => item.branch_id === b.branch_id && item.stage === key);
+      const fail = !cp && [...attempts].reverse().find((a) => a.branch_id === b.branch_id && a.stage === key && a.status !== "ok");
+      const running = state.data.state.active_branch.branch_id === b.branch_id && state.data.state.stages[key]?.status === "running";
+      const fill = running ? "#39c5cf" : cp ? (cp.verification_status === "failed" ? "#f85149" : "#3fb950") : fail ? "#f85149" : "#21262d";
+      const ring = cp && cp.checkpoint_id === state.selectedCp ? 'stroke="#58a6ff" stroke-width="3"' : 'stroke="#30363d" stroke-width="1.5"';
+      const click = cp ? `data-cp="${cp.checkpoint_id}" style="cursor:pointer"` : "";
+      svg += `<circle cx="${x}" cy="${y}" r="9" fill="${fill}" ${ring} ${click}><title>${label} (${b.branch_id})${cp ? " · " + cp.checkpoint_id : fail ? " · FAILED" : ""}</title></circle>`;
+    });
+  });
+  svg += "</svg>";
+  $("flowGraph").innerHTML = svg;
+  $("flowGraph").querySelectorAll("circle[data-cp]").forEach((el) => el.addEventListener("click", () => selectCheckpoint(el.dataset.cp)));
+}
+
+function selectCheckpoint(cpId) {
+  state.selectedCp = cpId;
+  $("activeCpBadge").textContent = `Selected: ${cpId}`;
+  $("tclPrompt").textContent = `${cpId}>`;
+  renderFlowMap();
+  renderInspector();
+}
+
+function renderMissionLog() {
+  const logs = state.data.mission_log || [];
+  if (!logs.length) {
+    $("missionLog").innerHTML = `<div class="card"><div class="card-title">Ready</div><p class="muted">Enter a PD goal below (e.g. <code>Run synthesis to signoff at 55% utilization</code>) to generate a FlowPlan. Zero manual stage buttons.</p></div>`;
+    return;
+  }
+  $("missionLog").innerHTML = logs.map((ev) => {
+    if (ev.event === "plan_proposed") {
+      const p = ev.plan;
+      return `<div class="card plan"><div class="card-title"><span>FlowPlan · ${p.plan_id} (${p.envelope.mode})</span><button class="btn-primary" data-approve-plan="${p.plan_id}">Approve Plan</button></div><div><b>Goal:</b> ${p.goal}</div><div class="muted">Stages: ${(p.stage_labels || p.stages).join(" → ")} · Knobs: ${JSON.stringify(p.knobs)}</div></div>`;
+    }
+    if (ev.event === "stage_finished") {
+      return `<div class="card stage-ok"><span><b>${ev.stage_label || ev.stage}</b> · ${ev.branch_id} · ${ev.duration_s}s (${ev.verification_status})</span><span class="chip" data-cp="${ev.checkpoint_id}">${ev.checkpoint_id}</span></div>`;
+    }
+    if (ev.event === "incident_opened") {
+      return `<div class="card incident"><div class="card-title"><span>Incident in ${ev.incident.stage}</span><span class="badge-fail">${(ev.incident.error_codes || []).join(", ")}</span></div><div class="muted">Category: ${ev.category} · Upstream: ${ev.upstream_stage || "local"}</div></div>`;
+    }
+    if (ev.event === "approval_requested") {
+      const c = ev.change;
+      return `<div class="card approval"><div class="card-title"><span>Approval Needed · ${c.kind.toUpperCase()}</span><button class="btn-primary" data-approve-change="${c.change_id}">Approve ${c.kind}</button></div><div>${c.rationale}</div><div class="muted">Params: ${JSON.stringify(c.params_delta)} · Cost: ~${c.est_cost_stages} stages</div></div>`;
+    }
+    if (ev.event === "signoff_judged") {
+      return `<div class="card"><div class="card-title"><span>Signoff Judge · ${ev.checkpoint_id}</span><span class="badge-${ev.verification_status === "passed" ? "pass" : "fail"}">${ev.verification_status}</span></div></div>`;
+    }
+    if (ev.event === "run_completed") {
+      return `<div class="card stage-ok"><span><b>Run Completed</b> on ${ev.branch_id}</span>${ev.checkpoint_id ? `<span class="chip" data-cp="${ev.checkpoint_id}">${ev.checkpoint_id}</span>` : ""}</div>`;
+    }
+    return `<div class="card"><span class="muted">[${ev.event}] ${ev.stage || ev.message || ev.goal || ""}</span></div>`;
+  }).join("");
+  $("missionLog").querySelectorAll("[data-cp]").forEach((el) => el.addEventListener("click", () => selectCheckpoint(el.dataset.cp)));
+  $("missionLog").querySelectorAll("[data-approve-plan]").forEach((el) => el.addEventListener("click", async () => { el.disabled = true; await api(`/api/v1/sessions/${state.sid}/approve`, { plan_id: el.dataset.approvePlan }); }));
+  $("missionLog").querySelectorAll("[data-approve-change]").forEach((el) => el.addEventListener("click", async () => { el.disabled = true; await api(`/api/v1/sessions/${state.sid}/approve`, { change_id: el.dataset.approveChange }); }));
+  $("missionLog").scrollTop = $("missionLog").scrollHeight;
+}
+
+async function renderInspector() {
+  const body = $("inspectorBody");
+  if (!state.selectedCp) { body.innerHTML = `<p class="muted">Select a checkpoint node in the Flow Map to inspect its layout, QoR gates, and artifacts.</p>`; return; }
+  try {
+    const info = await api(`/api/v1/sessions/${state.sid}/checkpoints/${state.selectedCp}/artifacts`);
+    const cp = info.checkpoint;
+    if (state.tab === "layout") {
+      if (!info.images.length) {
+        body.innerHTML = `<p class="muted">No ORFS layout images generated yet for <b>${cp.checkpoint_id}</b> (${cp.variant}). Run through Signoff/Route for final layout renders.</p>`;
+      } else {
+        body.innerHTML = `<div class="muted" style="margin-bottom:6px">${cp.checkpoint_id} · ${cp.variant}</div>` + info.images.map((im) => `<img src="/api/v1/sessions/${state.sid}/checkpoints/${cp.checkpoint_id}/image/${im}" alt="${im}" style="margin-bottom:8px"/>`).join("");
+      }
+    } else if (state.tab === "qor") {
+      const gates = info.gates || [];
+      const rj = info.report_json || {};
+      const gRows = gates.map((g) => `<tr><td>${g.gate}</td><td class="badge-${g.status === "pass" ? "pass" : g.status === "fail" ? "fail" : "nr"}">${g.status}</td><td>${g.value ?? "—"}</td><td>${g.threshold}</td></tr>`).join("");
+      body.innerHTML = `<b>Verification:</b> ${cp.verification_status}<table><tr><th>Gate</th><th>Status</th><th>Value</th><th>Target</th></tr>${gRows || '<tr><td colspan="4" class="muted">Gates run at Signoff</td></tr>'}</table>` + (Object.keys(rj).length ? `<table><tr><th>Metric</th><th>Value</th></tr><tr><td>Setup WNS</td><td>${rj.finish__timing__setup__ws ?? "—"} ns</td></tr><tr><td>Setup TNS</td><td>${rj.finish__timing__setup__tns ?? "—"} ns</td></tr><tr><td>Utilization</td><td>${rj.finish__design__instance__utilization ?? "—"}</td></tr><tr><td>Total Power</td><td>${rj.finish__power__total ?? "—"} W</td></tr></table>` : "");
+    } else {
+      body.innerHTML = `<table><tr><th>Field</th><th>Value</th></tr><tr><td>Checkpoint</td><td>${cp.checkpoint_id}</td></tr><tr><td>Branch</td><td>${cp.branch_id}</td></tr><tr><td>Variant</td><td>${cp.variant}</td></tr><tr><td>ODB</td><td class="muted">${cp.odb_path}</td></tr><tr><td>ODB SHA256</td><td class="muted">${(cp.odb_sha256 || "").slice(0, 16)}…</td></tr></table>`;
+    }
+  } catch (e) { body.innerHTML = `<p class="badge-fail">${e.message}</p>`; }
+}
+
+function connectSSE() {
+  const es = new EventSource("/api/v1/events");
+  es.onmessage = () => {};
+  ["session_ready", "plan_proposed", "plan_approved", "stage_started", "stage_finished", "incident_opened", "approval_requested", "signoff_judged", "run_completed", "run_stopped", "tcl_executed"].forEach((evName) => {
+    es.addEventListener(evName, (e) => {
+      const ev = JSON.parse(e.data);
+      $("eventLog").textContent += `[${ev.id}] ${ev.event} ${ev.stage || ev.checkpoint_id || ""}\n`;
+      if (ev.command && Array.isArray(ev.command)) $("orfsLog").textContent += `\n$ ${ev.command.join(" ")}\n-> ${ev.status} (${ev.duration_s}s)\n`;
+      if (ev.event === "incident_opened") $("orfsLog").textContent += `\n[INCIDENT] ${(ev.incident.error_codes || []).join(", ")}\n${ev.incident.output_tail || ""}\n`;
+      if (ev.session_id === state.sid) {
+        if (ev.checkpoint_id) state.selectedCp = ev.checkpoint_id;
+        loadSession(state.sid);
+      }
+    });
+  });
+}
+
+$("composerForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const txt = $("goalInput").value.trim();
+  if (!txt) return;
+  $("goalInput").value = "";
+  if (txt.startsWith("/stop")) { await api(`/api/v1/sessions/${state.sid}/stop`, {}); return; }
+  if (txt.startsWith("/tcl ") && state.selectedCp) {
+    const res = await api(`/api/v1/sessions/${state.sid}/tcl`, { checkpoint_id: state.selectedCp, command: txt.slice(5).trim() });
+    $("tclOut").textContent += `\n${state.selectedCp}> ${res.command}\n${res.output}\n(${res.duration_s}s)\n`;
+    return;
+  }
+  await api(`/api/v1/sessions/${state.sid}/plan`, { goal: txt, mode: $("modeSelect").value });
+  await loadSession(state.sid);
+});
+
+$("tclForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const cmd = $("tclInput").value.trim();
+  if (!cmd || !state.selectedCp) return;
+  $("tclInput").value = "";
+  const res = await api(`/api/v1/sessions/${state.sid}/tcl`, { checkpoint_id: state.selectedCp, command: cmd });
+  $("tclOut").textContent += `\n${state.selectedCp}> ${res.command}\n${res.output}\n(${res.duration_s}s)\n`;
+  $("tclOut").scrollTop = $("tclOut").scrollHeight;
+});
+
+$("sessionSelect").addEventListener("change", (e) => { state.selectedCp = null; loadSession(e.target.value); });
+$("newSessionBtn").addEventListener("click", async () => {
+  const sid = prompt("New session ID (e.g. gcd_02 or aes_01):", `gcd_${Date.now().toString().slice(-3)}`);
+  if (!sid) return;
+  const design = sid.startsWith("aes") ? "aes" : "gcd";
+  await api("/api/v1/sessions", { session_id: sid, design, platform: "nangate45" });
+  await refreshSessions();
+  state.selectedCp = null;
+  await loadSession(sid);
+});
+$("stopBtn").addEventListener("click", () => api(`/api/v1/sessions/${state.sid}/stop`, {}));
+$("toggleDockBtn").addEventListener("click", () => { $("consoleDock").classList.toggle("collapsed"); $("toggleDockBtn").textContent = $("consoleDock").classList.contains("collapsed") ? "Expand" : "Collapse"; });
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => { document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active")); b.classList.add("active"); state.tab = b.dataset.tab; renderInspector(); }));
+document.querySelectorAll(".dtab").forEach((b) => b.addEventListener("click", () => { document.querySelectorAll(".dtab").forEach((x) => x.classList.remove("active")); b.classList.add("active"); document.querySelectorAll(".dpanel").forEach((p) => p.classList.remove("active")); $("dtab-" + b.dataset.dtab).classList.add("active"); }));
+init();

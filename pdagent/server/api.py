@@ -48,6 +48,45 @@ def make_handler(daemon: PDAgentDaemon, web_dir: Path | None = None):
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, 400)
                 return
+            parts = path.split("/")
+            if len(parts) == 7 and parts[:4] == ["", "api", "v1", "sessions"] and parts[5] == "checkpoints":
+                pass
+            if len(parts) == 8 and parts[:4] == ["", "api", "v1", "sessions"] and parts[5] == "checkpoints" and parts[7] == "artifacts":
+                sid, cp_id = parts[4], parts[6]
+                try:
+                    sess = daemon.get_or_create_session(sid)
+                    cp = sess.ledger.get_checkpoint(cp_id)
+                    rep_dir = daemon.backend.orfs_flow / "reports" / cp.platform / cp.design / cp.variant
+                    log_dir = daemon.backend.orfs_flow / "logs" / cp.platform / cp.design / cp.variant
+                    imgs = sorted(p.name for p in rep_dir.glob("*") if p.suffix.lower() in (".webp", ".png")) if rep_dir.is_dir() else []
+                    rjson = {}
+                    rj = log_dir / "6_report.json"
+                    if rj.is_file():
+                        rjson = json.loads(rj.read_text(encoding="utf-8"))
+                    self._send_json({"checkpoint": cp.to_dict(), "images": imgs, "report_json": rjson, "gates": daemon.conductor.gate_results.get(cp_id, [])})
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, 404)
+                return
+            if len(parts) == 9 and parts[:4] == ["", "api", "v1", "sessions"] and parts[5] == "checkpoints" and parts[7] == "image":
+                sid, cp_id, img_name = parts[4], parts[6], parts[8]
+                try:
+                    sess = daemon.get_or_create_session(sid)
+                    cp = sess.ledger.get_checkpoint(cp_id)
+                    rep_dir = (daemon.backend.orfs_flow / "reports" / cp.platform / cp.design / cp.variant).resolve()
+                    fpath = (rep_dir / img_name).resolve()
+                    if not str(fpath).startswith(str(rep_dir)) or not fpath.is_file():
+                        self._send_json({"error": "Image not found"}, 404)
+                        return
+                    ctype = "image/webp" if fpath.suffix.lower() == ".webp" else "image/png"
+                    raw = fpath.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, 404)
+                return
             if path == "/api/v1/events":
                 last_id = int(self.headers.get("Last-Event-ID", "0") or 0)
                 q = daemon.bus.subscribe(last_event_id=last_id)
