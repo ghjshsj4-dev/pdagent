@@ -211,6 +211,7 @@ $("composerForm").addEventListener("submit", async (e) => {
   const txt = $("goalInput").value.trim();
   if (!txt) return;
   $("goalInput").value = "";
+  try {
   if (txt.startsWith("/stop")) { await api(`/api/v1/sessions/${state.sid}/stop`, {}); return; }
   if (txt.startsWith("/tcl ") && state.selectedCp) {
     const res = await api(`/api/v1/sessions/${state.sid}/tcl`, { checkpoint_id: state.selectedCp, command: txt.slice(5).trim() });
@@ -229,6 +230,9 @@ $("composerForm").addEventListener("submit", async (e) => {
   }
   await api(`/api/v1/sessions/${state.sid}/plan`, { goal: txt, mode: $("modeSelect").value });
   await loadSession(state.sid);
+  } catch (err) {
+    $("missionLog").innerHTML += `<div class="card incident"><div class="card-title"><span>Request Error</span></div><div>${err.message}</div></div>`;
+  }
 });
 
 $("tclForm").addEventListener("submit", async (e) => {
