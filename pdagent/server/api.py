@@ -107,6 +107,15 @@ def make_handler(daemon: PDAgentDaemon, web_dir: Path | None = None):
                         res = daemon.run_stage_async(sid, stage=str(body["stage"]), params=body.get("params"), parent_checkpoint_id=body.get("parent_checkpoint_id"))
                         self._send_json(res, 202)
                         return
+                    if action == "plan":
+                        self._send_json(daemon.propose_plan(sid, goal=str(body.get("goal", "")), mode=str(body.get("mode", "guided"))), 200)
+                        return
+                    if action == "approve":
+                        self._send_json(daemon.approve_async(sid, plan_id=body.get("plan_id"), change_id=body.get("change_id")), 202)
+                        return
+                    if action == "stop":
+                        self._send_json(daemon.stop_run(sid), 200)
+                        return
                     if action == "tcl":
                         res = daemon.run_tcl_query(sid, checkpoint_id=str(body["checkpoint_id"]), command=str(body["command"]))
                         self._send_json(res, 200)

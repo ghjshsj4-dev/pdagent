@@ -13,6 +13,7 @@ from pdagent.execution.orfs_backend import ORFSBackend
 from pdagent.server.bus import EventBus
 from pdagent.server.governor import JobScheduler, MemoryGovernor
 from pdagent.session.flow_session import FlowSession
+from pdagent.v1.conductor import Conductor
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
@@ -29,6 +30,7 @@ class PDAgentDaemon:
         self.backend = backend or ORFSBackend()
         self.bus = EventBus()
         self.scheduler = JobScheduler(governor=governor)
+        self.conductor = Conductor(bus=self.bus)
         self._lock = threading.Lock()
         self._sessions: dict[str, FlowSession] = {}
         self._shells: dict[str, OpenROADShell] = {}
@@ -70,6 +72,8 @@ class PDAgentDaemon:
             "branches": [b.to_dict() for b in sess.ledger.list_branches()],
             "checkpoints": [c.to_dict() for c in sess.ledger.list_checkpoints()],
             "recent_events": sess.mental_model.read_events()[-50:],
+            "mission_log": self.conductor.mission_logs.get(session_id, [])[-100:],
+            "gate_results": self.conductor.gate_results,
             "resources": self.scheduler.snapshot().to_dict(),
         }
 
@@ -139,3 +143,21 @@ class PDAgentDaemon:
                     pass
             self._shells.clear()
         self.scheduler.shutdown()
+
+    def propose_plan(self, session_id: str, *, goal: str, mode: str = "guided") -> dict[str, Any]:
+        sess = self.get_or_create_session(session_id)
+        return self.conductor.propose_plan(sess, goal=goal, mode=mode).to_dict()
+
+    def approve_async(self, session_id: str, *, plan_id: str | None = None, change_id: str | None = None) -> dict[str, Any]:
+        sess = self.get_or_create_session(session_id)
+        if plan_id:
+            self.scheduler.submit_heavy(f"{session_id}:{plan_id}", self.conductor.execute_plan, sess, plan_id)
+            return {"status": "queued", "plan_id": plan_id}
+        if change_id:
+            self.scheduler.submit_heavy(f"{session_id}:{change_id}", self.conductor.approve_change, sess, change_id)
+            return {"status": "queued", "change_id": change_id}
+        raise ValueError("Provide plan_id or change_id")
+
+    def stop_run(self, session_id: str) -> dict[str, Any]:
+        self.conductor.request_stop(session_id)
+        return {"status": "stop_requested", "session_id": session_id}
