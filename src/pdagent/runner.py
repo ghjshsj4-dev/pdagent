@@ -155,6 +155,16 @@ def run_process_with_killpg(
             "peak_rss_mb": peak_rss_mb,
             "output_tail": output[-2000:] if output else "",
         }
+    except KeyboardInterrupt:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=3)
+        except Exception:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        raise
     except subprocess.TimeoutExpired:
         try:
             os.killpg(proc.pid, signal.SIGTERM)

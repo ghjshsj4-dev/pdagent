@@ -152,12 +152,29 @@ class BenchmarkHarness:
             proposal = strategy.propose(profile, trials, idx, self.config.budget, rng)
             clk = float(proposal.params.get("clock_period_ns", profile.clock.default_period_ns))
             try:
+                if self.config.mode == "live_orfs":
+                    knobs = {k: v for k, v in proposal.params.items() if k != "clock_period_ns"}
+                    print(
+                        f"[bench] {profile.id} | {strategy.name} trial {idx}/{max_trials} "
+                        f"clk={clk:.4f}ns knobs={knobs} ...",
+                        flush=True,
+                    )
                 res = self.evaluator.evaluate(
                     profile,
                     proposal.params,
                     strategy=strategy.name,
                     trial_idx=idx,
                 )
+                if self.config.mode == "live_orfs":
+                    m = res.get("metrics") or {}
+                    print(
+                        f"[bench] {profile.id} | {strategy.name} trial {idx}/{max_trials} -> "
+                        f"status={res.get('status')} valid={res.get('valid')} "
+                        f"wns={m.get('worst_slack_ns')}ns fmax={m.get('fmax_mhz')}MHz "
+                        f"drc={m.get('drc_errors')} rss={res.get('peak_rss_mb', 0.0):.1f}MB "
+                        f"({res.get('duration_s', 0.0):.1f}s)",
+                        flush=True,
+                    )
                 metrics = res.get("metrics") or {}
                 rec = TrialRecord(
                     trial_idx=idx,
