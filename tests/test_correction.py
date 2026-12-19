@@ -43,7 +43,7 @@ class TestCorrectionAndPhysicalModel(unittest.TestCase):
             dec = CorrectionEngine().decide(
                 session=sess,
                 stage="floorplan",
-                log_text="[ERROR PDN-0006] power grid failed",
+                log_text="[ERROR DPL-0033] floorplan placement legality failed",
                 current_params={"CORE_UTILIZATION": 60.0},
             )
             self.assertEqual(dec.action, "local_retry")
@@ -75,6 +75,19 @@ class TestCorrectionAndPhysicalModel(unittest.TestCase):
         self.assertEqual(macro_check["status"], "applicable")
         self.assertEqual(macro_check["macro_count"], 1)
 
+
+    def test_pdn_0006_escalates_instead_of_util_drop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sess = FlowSession.create(Path(tmp) / "s_pdn", session_id="s_pdn")
+            dec = CorrectionEngine().decide(
+                session=sess,
+                stage="floorplan",
+                log_text="[ERROR PDN-0006] PDN grid failed",
+                current_params={"CORE_UTILIZATION": 60.0},
+            )
+            self.assertEqual(dec.action, "escalate_hitl")
+            self.assertEqual(dec.suggested_params, {})
+            self.assertTrue(dec.requires_hitl)
 
 if __name__ == "__main__":
     unittest.main()

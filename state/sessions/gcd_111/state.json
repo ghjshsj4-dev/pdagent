@@ -1,0 +1,180 @@
+{
+  "active_branch": {
+    "branch_id": "branch_001",
+    "current_stage": "finish",
+    "parent_branch_id": null,
+    "parent_checkpoint_id": null
+  },
+  "attempts": [
+    {
+      "attempt_id": "attempt_001",
+      "branch_id": "branch_001",
+      "config_fingerprint": "905b3ad57e3c0bcb3087eb192cdcfb2e907eaee3ea6c7731af38aea0b584b8ea",
+      "duration_s": 12.95,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": null,
+      "stage": "synth",
+      "status": "ok",
+      "variant": "gcd_111_a001"
+    },
+    {
+      "attempt_id": "attempt_002",
+      "branch_id": "branch_001",
+      "config_fingerprint": "3b524b6d773aaf5fc1c1f5b8b5b17df9a9786d5693b2186c543bedf078abe5ac",
+      "duration_s": 7.45,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_001_synth",
+      "stage": "floorplan",
+      "status": "ok",
+      "variant": "gcd_111_a002"
+    },
+    {
+      "attempt_id": "attempt_003",
+      "branch_id": "branch_001",
+      "config_fingerprint": "159c566bf083a380fd84befab4167311a89caebe0e0314cd71b5c9c44512b3ae",
+      "duration_s": 6.38,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_002_floorplan",
+      "stage": "place",
+      "status": "ok",
+      "variant": "gcd_111_a003"
+    },
+    {
+      "attempt_id": "attempt_004",
+      "branch_id": "branch_001",
+      "config_fingerprint": "1bf2146351fae779b5135d32cfef9db47576910c3aa380713d2b63ed9502f19a",
+      "duration_s": 11.94,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_003_place",
+      "stage": "cts",
+      "status": "ok",
+      "variant": "gcd_111_a004"
+    },
+    {
+      "attempt_id": "attempt_005",
+      "branch_id": "branch_001",
+      "config_fingerprint": "eeaf10125868c458fe008781c7c25940b94570ec916bb9e48c8e466a0cc68f52",
+      "duration_s": 27.85,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_004_cts",
+      "stage": "route",
+      "status": "ok",
+      "variant": "gcd_111_a005"
+    },
+    {
+      "attempt_id": "attempt_006",
+      "branch_id": "branch_001",
+      "config_fingerprint": "eef2003398368c23e6329aff008d226f92f6b38fddfc5bcdbec38c6f82e5c84e",
+      "duration_s": 12.06,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_005_route",
+      "stage": "finish",
+      "status": "ok",
+      "variant": "gcd_111_a006"
+    }
+  ],
+  "design": {
+    "capabilities": {
+      "has_macros": false,
+      "has_power_grid": true,
+      "has_voltage_domains": false
+    },
+    "design": "gcd",
+    "platform": "nangate45",
+    "profile_id": "gcd_nangate45",
+    "top_module": "gcd"
+  },
+  "execution_budget": {
+    "global_rollbacks_used": 0,
+    "local_retries_used": {
+      "cts": 0,
+      "finish": 0,
+      "floorplan": 0,
+      "place": 0,
+      "route": 0,
+      "synth": 0
+    },
+    "max_global_rollbacks": 1,
+    "max_local_retries_per_stage": 2,
+    "max_total_attempts": 10,
+    "total_attempts_used": 6
+  },
+  "guidelines": [
+    {
+      "active": true,
+      "id": "guide_001",
+      "key": "preserve_sdc",
+      "scope": [
+        "all_stages"
+      ],
+      "source": "system",
+      "type": "hard",
+      "value": true
+    }
+  ],
+  "hypotheses": [],
+  "revision": 13,
+  "schema_version": "0.9.0",
+  "session_id": "gcd_111",
+  "stages": {
+    "cts": {
+      "accepted_checkpoint_id": "cp_004_cts",
+      "duration_s": 11.94,
+      "error": null,
+      "last_attempt_id": "attempt_004",
+      "metrics": {},
+      "status": "passed"
+    },
+    "finish": {
+      "accepted_checkpoint_id": "cp_006_finish",
+      "duration_s": 12.06,
+      "error": null,
+      "last_attempt_id": "attempt_006",
+      "metrics": {},
+      "status": "passed"
+    },
+    "floorplan": {
+      "accepted_checkpoint_id": "cp_002_floorplan",
+      "duration_s": 7.45,
+      "error": null,
+      "last_attempt_id": "attempt_002",
+      "metrics": {},
+      "status": "passed"
+    },
+    "place": {
+      "accepted_checkpoint_id": "cp_003_place",
+      "duration_s": 6.38,
+      "error": null,
+      "last_attempt_id": "attempt_003",
+      "metrics": {},
+      "status": "passed"
+    },
+    "route": {
+      "accepted_checkpoint_id": "cp_005_route",
+      "duration_s": 27.85,
+      "error": null,
+      "last_attempt_id": "attempt_005",
+      "metrics": {},
+      "status": "passed"
+    },
+    "synth": {
+      "accepted_checkpoint_id": "cp_001_synth",
+      "duration_s": 12.95,
+      "error": null,
+      "last_attempt_id": "attempt_001",
+      "metrics": {},
+      "status": "passed"
+    }
+  },
+  "toolchain": {
+    "container_image": "openroad/orfs:26Q4-615-g8ba54e723",
+    "thread_limit": 2
+  },
+  "user_intent": null
+}

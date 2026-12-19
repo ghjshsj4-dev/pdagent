@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
 from pdagent.runner import openroad_lock, run_orfs, run_process_with_killpg
@@ -23,17 +24,18 @@ class TestRunner(unittest.TestCase):
     def test_live_run_01(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp)
+            variant = f"live_test_{uuid.uuid4().hex[:8]}"
             rec = run_orfs(
                 platform="nangate45",
                 design="gcd",
-                variant="run_01",
+                variant=variant,
                 state_dir=state_dir,
                 timeout_s=300.0,
             )
             self.assertEqual(rec["status"], "ok")
             self.assertIsNotNone(rec["metrics"]["worst_slack_ns"])
             ctx = load_design_context(state_dir)
-            self.assertIn("run_01", ctx)
+            self.assertIn(variant, ctx)
             events = read_events(state_dir)
             self.assertEqual([e["event_type"] for e in events], ["run_started", "run_completed"])
 

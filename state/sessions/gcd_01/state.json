@@ -1,0 +1,228 @@
+{
+  "active_branch": {
+    "branch_id": "branch_003",
+    "current_stage": "floorplan",
+    "parent_branch_id": "branch_001",
+    "parent_checkpoint_id": "cp_001_synth"
+  },
+  "attempts": [
+    {
+      "attempt_id": "attempt_001",
+      "branch_id": "branch_001",
+      "config_fingerprint": "905b3ad57e3c0bcb3087eb192cdcfb2e907eaee3ea6c7731af38aea0b584b8ea",
+      "duration_s": 2.79,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": null,
+      "stage": "synth",
+      "status": "ok",
+      "variant": "gcd_01_a001"
+    },
+    {
+      "attempt_id": "attempt_002",
+      "branch_id": "branch_001",
+      "config_fingerprint": "4673a250e28119c82bfcdfdda6b69a687f62f6f3c6dca5747ec45c58b2c91273",
+      "duration_s": 6.12,
+      "error": null,
+      "input_variant": "gcd_01_a001",
+      "parent_checkpoint_id": "cp_001_synth",
+      "stage": "floorplan",
+      "status": "ok",
+      "variant": "gcd_01_a002"
+    },
+    {
+      "attempt_id": "attempt_003",
+      "branch_id": "branch_001",
+      "config_fingerprint": "edb8c8d0cf899ce7f39478a84448b17b40d34fad5dd51a0e872ee276ba9bb110",
+      "duration_s": 5.27,
+      "error": null,
+      "input_variant": "gcd_01_a002",
+      "parent_checkpoint_id": "cp_002_floorplan",
+      "stage": "place",
+      "status": "ok",
+      "variant": "gcd_01_a003"
+    },
+    {
+      "attempt_id": "attempt_004",
+      "branch_id": "branch_001",
+      "config_fingerprint": "a47207cad8bd6e62f636de609cdeabe0c120321e285d0733eb6271e118e3f3c8",
+      "duration_s": 11.26,
+      "error": null,
+      "input_variant": "gcd_01_a003",
+      "parent_checkpoint_id": "cp_003_place",
+      "stage": "cts",
+      "status": "ok",
+      "variant": "gcd_01_a004"
+    },
+    {
+      "attempt_id": "attempt_005",
+      "branch_id": "branch_001",
+      "config_fingerprint": "45c105327efdf743e83bf66d3612aba7fb9ca4cb506cf192d278fc1a658b6711",
+      "duration_s": 0.85,
+      "error": "ORFS stage route exited with return code 2",
+      "input_variant": "gcd_01_a004",
+      "parent_checkpoint_id": "cp_004_cts",
+      "stage": "route",
+      "status": "failed",
+      "variant": "gcd_01_a005"
+    },
+    {
+      "attempt_id": "attempt_006",
+      "branch_id": "branch_001",
+      "config_fingerprint": "ab0f986713347a9d9d6b5c07a66eed4a962046f23b6112d0cc3789aa5fb9f934",
+      "duration_s": 7.53,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_001_synth",
+      "stage": "floorplan",
+      "status": "ok",
+      "variant": "gcd_01_a006"
+    },
+    {
+      "attempt_id": "attempt_007",
+      "branch_id": "branch_001",
+      "config_fingerprint": "eeaf10125868c458fe008781c7c25940b94570ec916bb9e48c8e466a0cc68f52",
+      "duration_s": 67.74,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_004_cts",
+      "stage": "route",
+      "status": "ok",
+      "variant": "gcd_01_a007"
+    },
+    {
+      "attempt_id": "attempt_008",
+      "branch_id": "branch_001",
+      "config_fingerprint": "eef2003398368c23e6329aff008d226f92f6b38fddfc5bcdbec38c6f82e5c84e",
+      "duration_s": 12.3,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_006_route",
+      "stage": "finish",
+      "status": "ok",
+      "variant": "gcd_01_a008"
+    },
+    {
+      "attempt_id": "attempt_009",
+      "branch_id": "branch_001",
+      "config_fingerprint": "eef2003398368c23e6329aff008d226f92f6b38fddfc5bcdbec38c6f82e5c84e",
+      "duration_s": 5.2,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_006_route",
+      "stage": "finish",
+      "status": "ok",
+      "variant": "gcd_01_a009"
+    },
+    {
+      "attempt_id": "attempt_010",
+      "branch_id": "branch_003",
+      "config_fingerprint": "c11d44e57ba9c31ba967c680fc016ba795a95c4551030c48aaf7297c57ac1b18",
+      "duration_s": 7.51,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_001_synth",
+      "stage": "floorplan",
+      "status": "ok",
+      "variant": "gcd_01_a010"
+    }
+  ],
+  "design": {
+    "capabilities": {
+      "has_macros": false,
+      "has_power_grid": true,
+      "has_voltage_domains": false
+    },
+    "design": "gcd",
+    "platform": "nangate45",
+    "profile_id": "gcd_nangate45",
+    "top_module": "gcd"
+  },
+  "execution_budget": {
+    "global_rollbacks_used": 1,
+    "local_retries_used": {
+      "cts": 0,
+      "finish": 0,
+      "floorplan": 0,
+      "place": 0,
+      "route": 0,
+      "synth": 0
+    },
+    "max_global_rollbacks": 1,
+    "max_local_retries_per_stage": 2,
+    "max_total_attempts": 10,
+    "total_attempts_used": 10
+  },
+  "guidelines": [
+    {
+      "active": true,
+      "id": "guide_001",
+      "key": "preserve_sdc",
+      "scope": [
+        "all_stages"
+      ],
+      "source": "system",
+      "type": "hard",
+      "value": true
+    }
+  ],
+  "hypotheses": [],
+  "revision": 22,
+  "schema_version": "0.9.0",
+  "session_id": "gcd_01",
+  "stages": {
+    "cts": {
+      "accepted_checkpoint_id": null,
+      "duration_s": 11.26,
+      "error": null,
+      "last_attempt_id": "attempt_004",
+      "metrics": {},
+      "status": "not_started"
+    },
+    "finish": {
+      "accepted_checkpoint_id": null,
+      "duration_s": 5.2,
+      "error": null,
+      "last_attempt_id": "attempt_009",
+      "metrics": {},
+      "status": "not_started"
+    },
+    "floorplan": {
+      "accepted_checkpoint_id": "cp_009_floorplan",
+      "duration_s": 7.51,
+      "error": null,
+      "last_attempt_id": "attempt_010",
+      "metrics": {},
+      "status": "passed"
+    },
+    "place": {
+      "accepted_checkpoint_id": null,
+      "duration_s": 5.27,
+      "error": null,
+      "last_attempt_id": "attempt_003",
+      "metrics": {},
+      "status": "not_started"
+    },
+    "route": {
+      "accepted_checkpoint_id": null,
+      "duration_s": 67.74,
+      "error": null,
+      "last_attempt_id": "attempt_007",
+      "metrics": {},
+      "status": "not_started"
+    },
+    "synth": {
+      "accepted_checkpoint_id": "cp_001_synth",
+      "duration_s": 2.79,
+      "error": null,
+      "last_attempt_id": "attempt_001",
+      "metrics": {},
+      "status": "passed"
+    }
+  },
+  "toolchain": {
+    "container_image": "openroad/orfs:26Q4-615-g8ba54e723",
+    "thread_limit": 2
+  },
+  "user_intent": null
+}

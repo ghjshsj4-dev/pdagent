@@ -1,0 +1,204 @@
+{
+  "active_branch": {
+    "branch_id": "branch_001",
+    "current_stage": "finish",
+    "parent_branch_id": null,
+    "parent_checkpoint_id": null
+  },
+  "attempts": [
+    {
+      "attempt_id": "attempt_001",
+      "branch_id": "branch_001",
+      "config_fingerprint": "815c63d3465b28f8b4df9ef7a0054ee29fe8bcc884d0147f6ae00131266c8998",
+      "duration_s": 59.74,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": null,
+      "stage": "synth",
+      "status": "ok",
+      "variant": "aes_01_a001"
+    },
+    {
+      "attempt_id": "attempt_002",
+      "branch_id": "branch_001",
+      "config_fingerprint": "6eb5da7bff65f39cc3192dec91de4e8ba8f87e1e3c23ce96dab9df6e7c89a52b",
+      "duration_s": 28.32,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_001_synth",
+      "stage": "floorplan",
+      "status": "ok",
+      "variant": "aes_01_a002"
+    },
+    {
+      "attempt_id": "attempt_003",
+      "branch_id": "branch_001",
+      "config_fingerprint": "815c63d3465b28f8b4df9ef7a0054ee29fe8bcc884d0147f6ae00131266c8998",
+      "duration_s": 47.82,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": null,
+      "stage": "synth",
+      "status": "ok",
+      "variant": "aes_01_a003"
+    },
+    {
+      "attempt_id": "attempt_004",
+      "branch_id": "branch_001",
+      "config_fingerprint": "6eb5da7bff65f39cc3192dec91de4e8ba8f87e1e3c23ce96dab9df6e7c89a52b",
+      "duration_s": 27.79,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_003_synth",
+      "stage": "floorplan",
+      "status": "ok",
+      "variant": "aes_01_a004"
+    },
+    {
+      "attempt_id": "attempt_005",
+      "branch_id": "branch_001",
+      "config_fingerprint": "6f3d37990ca19dc75f4ae2eff66a5b320fc08231f9fe02039258ef73c7a72de4",
+      "duration_s": 48.85,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_004_floorplan",
+      "stage": "place",
+      "status": "ok",
+      "variant": "aes_01_a005"
+    },
+    {
+      "attempt_id": "attempt_006",
+      "branch_id": "branch_001",
+      "config_fingerprint": "05edaeaccf80fb8d27ad1a3840689215e12c7b706b0a955715b2f484d2f432ed",
+      "duration_s": 17.16,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_005_place",
+      "stage": "cts",
+      "status": "ok",
+      "variant": "aes_01_a006"
+    },
+    {
+      "attempt_id": "attempt_007",
+      "branch_id": "branch_001",
+      "config_fingerprint": "6cb7fe9388aa1a7e220cd855d95a2f5da5e272f1dd598c9e1b5bbe32e91c1ba0",
+      "duration_s": 706.44,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_006_cts",
+      "stage": "route",
+      "status": "ok",
+      "variant": "aes_01_a007"
+    },
+    {
+      "attempt_id": "attempt_008",
+      "branch_id": "branch_001",
+      "config_fingerprint": "bb26bb8bb492a7b4e8101665f75759d8ccbff421de636a111e55515b7a8b5803",
+      "duration_s": 35.2,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_007_route",
+      "stage": "finish",
+      "status": "ok",
+      "variant": "aes_01_a008"
+    }
+  ],
+  "design": {
+    "capabilities": {
+      "has_macros": false,
+      "has_power_grid": true,
+      "has_voltage_domains": false
+    },
+    "design": "aes",
+    "platform": "nangate45",
+    "profile_id": "aes_nangate45",
+    "top_module": "aes_cipher_top"
+  },
+  "execution_budget": {
+    "global_rollbacks_used": 0,
+    "local_retries_used": {
+      "cts": 0,
+      "finish": 0,
+      "floorplan": 0,
+      "place": 0,
+      "route": 0,
+      "synth": 0
+    },
+    "max_global_rollbacks": 1,
+    "max_local_retries_per_stage": 2,
+    "max_total_attempts": 10,
+    "total_attempts_used": 8
+  },
+  "guidelines": [
+    {
+      "active": true,
+      "id": "guide_001",
+      "key": "preserve_sdc",
+      "scope": [
+        "all_stages"
+      ],
+      "source": "system",
+      "type": "hard",
+      "value": true
+    }
+  ],
+  "hypotheses": [],
+  "revision": 17,
+  "schema_version": "0.9.0",
+  "session_id": "aes_01",
+  "stages": {
+    "cts": {
+      "accepted_checkpoint_id": "cp_006_cts",
+      "duration_s": 17.16,
+      "error": null,
+      "last_attempt_id": "attempt_006",
+      "metrics": {},
+      "status": "passed"
+    },
+    "finish": {
+      "accepted_checkpoint_id": "cp_008_finish",
+      "duration_s": 35.2,
+      "error": null,
+      "last_attempt_id": "attempt_008",
+      "metrics": {},
+      "status": "passed"
+    },
+    "floorplan": {
+      "accepted_checkpoint_id": "cp_004_floorplan",
+      "duration_s": 27.79,
+      "error": null,
+      "last_attempt_id": "attempt_004",
+      "metrics": {},
+      "status": "passed"
+    },
+    "place": {
+      "accepted_checkpoint_id": "cp_005_place",
+      "duration_s": 48.85,
+      "error": null,
+      "last_attempt_id": "attempt_005",
+      "metrics": {},
+      "status": "passed"
+    },
+    "route": {
+      "accepted_checkpoint_id": "cp_007_route",
+      "duration_s": 706.44,
+      "error": null,
+      "last_attempt_id": "attempt_007",
+      "metrics": {},
+      "status": "passed"
+    },
+    "synth": {
+      "accepted_checkpoint_id": "cp_003_synth",
+      "duration_s": 47.82,
+      "error": null,
+      "last_attempt_id": "attempt_003",
+      "metrics": {},
+      "status": "passed"
+    }
+  },
+  "toolchain": {
+    "container_image": "openroad/orfs:26Q4-615-g8ba54e723",
+    "thread_limit": 2
+  },
+  "user_intent": null
+}

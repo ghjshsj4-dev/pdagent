@@ -4,10 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pdagent"
-version = "0.9.1"
+version = "2.0.0"
 description = "Reproducible Agentic AI for Physical Design on OpenROAD-flow-scripts"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = []
 
+[project.scripts]
+pdagent-v1 = "pdagent.cli_v1:main"
+pdagent-bench = "pdagent.benchmarks.cli:main"
+
 [tool.setuptools.packages.find]
+where = ["src"]
 include = ["pdagent*"]
+
+[tool.setuptools.package-data]
+pdagent = ["web/*", "skills/*/SKILL.md", "skills/*/scripts/*.py"]
