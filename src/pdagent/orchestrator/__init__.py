@@ -8,7 +8,10 @@ from pdagent.orchestrator.judge import (
     verify_fail_closed,
 )
 
+from pdagent.orchestrator.repair import DiagnosisRepairEngine
+
 __all__ = [
+    "DiagnosisRepairEngine",
     "CandidateNode",
     "CandidateTree",
     "JudgeOrchestrator",

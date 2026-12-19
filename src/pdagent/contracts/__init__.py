@@ -13,7 +13,12 @@ from pdagent.contracts.core import (
     StageName,
 )
 
+from pdagent.contracts.repair import RepairKind, RepairOutcome, RepairProposal
+
 __all__ = [
+    "RepairKind",
+    "RepairOutcome",
+    "RepairProposal",
     "ExecutionReceipt",
     "ExperimentProposal",
     "HITLApproval",
