@@ -308,8 +308,23 @@ STRATEGY_REGISTRY: dict[str, BenchmarkStrategy] = {
 
 
 def get_strategy(name: str) -> BenchmarkStrategy:
-    if name not in STRATEGY_REGISTRY:
-        raise KeyError(
-            f"Unknown benchmark strategy {name!r}. Available: {sorted(STRATEGY_REGISTRY)}"
+    if name in STRATEGY_REGISTRY:
+        return STRATEGY_REGISTRY[name]
+    if name in {"random_search", "autotuner_adapter", "gp_bo"}:
+        from pdagent.optimization.optimizers import (
+            AutoTunerAdapter,
+            OptimizerBenchmarkStrategy,
+            RandomOptimizer,
+            SequentialGPBOOptimizer,
         )
-    return STRATEGY_REGISTRY[name]
+
+        mapping = {
+            "random_search": RandomOptimizer,
+            "autotuner_adapter": AutoTunerAdapter,
+            "gp_bo": SequentialGPBOOptimizer,
+        }
+        return OptimizerBenchmarkStrategy(mapping[name]())
+    raise KeyError(
+        f"Unknown benchmark strategy {name!r}. Available: "
+        f"{sorted(list(STRATEGY_REGISTRY) + ['random_search', 'autotuner_adapter', 'gp_bo'])}"
+    )
