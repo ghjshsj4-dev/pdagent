@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import urllib.error
 import urllib.request
 
+import pdagent
 from pdagent import cli_v1
 from pdagent.checkpoints.ledger import CheckpointRecord
 from pdagent.execution import ORFSBackend
@@ -39,7 +40,10 @@ def _http_call(
         with urllib.request.urlopen(req, timeout=5) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as err:
-        return err.code, err.read()
+        try:
+            return err.code, err.read()
+        finally:
+            err.close()
 
 
 class TestSafetyP0(unittest.TestCase):
@@ -348,7 +352,7 @@ class TestSafetyP0(unittest.TestCase):
 
     # --- 6. P1: Workbench XSS & listener leak hardening ---
     def test_workbench_js_escapes_html_and_avoids_listener_and_sse_leaks(self) -> None:
-        js = (Path(__file__).resolve().parent.parent / "pdagent" / "web" / "app.js").read_text(encoding="utf-8")
+        js = (Path(pdagent.__file__).resolve().parent / "web" / "app.js").read_text(encoding="utf-8")
         self.assertIn("function escHtml(", js)
         self.assertNotIn('$("missionLog").innerHTML +=', js)
         self.assertNotIn('$("sessionSelect").innerHTML =', js)

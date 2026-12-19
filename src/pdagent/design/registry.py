@@ -6,7 +6,16 @@ from pathlib import Path
 
 from pdagent.design.profile import DesignProfile, load_profile
 
-DEFAULT_PROFILES_DIR = Path(__file__).resolve().parents[2] / "designs" / "profiles"
+
+def _resolve_default_profiles_dir() -> Path:
+    here = Path(__file__).resolve()
+    for candidate in (here.parents[3] / "designs" / "profiles", here.parents[2] / "designs" / "profiles"):
+        if candidate.is_dir():
+            return candidate
+    return here.parents[3] / "designs" / "profiles"
+
+
+DEFAULT_PROFILES_DIR = _resolve_default_profiles_dir()
 
 
 class DesignRegistry:
