@@ -1,0 +1,39 @@
+schema_version = 1
+id = "gcd_sky130hd"
+platform = "sky130hd"
+design = "gcd"
+top_module = "gcd"
+config_mk = "designs/sky130hd/gcd/config.mk"
+sdc_file = "designs/sky130hd/gcd/constraint.sdc"
+has_floorplan_def = false
+floorplan_def = ""
+
+[clock]
+primary_name = "clk"
+port_name = "clk"
+virtual_io_name = "vclk_clk"
+default_period_ns = 1.1
+io_delay_pct = 0.20
+latency_ns = 0.0
+
+[parameters]
+applicable = ["clock_period_ns", "CORE_UTILIZATION", "PLACE_DENSITY_LB_ADDON", "ABC_AREA", "TNS_END_PERCENT"]
+inapplicable = []
+
+[parameters.inapplicable_reasons]
+
+[parameters.defaults]
+CORE_UTILIZATION = 40
+PLACE_DENSITY_LB_ADDON = 0.20
+ABC_AREA = 1
+TNS_END_PERCENT = 100
+
+[parameters.bounds]
+clock_period_ns = [0.60, 15.0]
+CORE_UTILIZATION = [20, 80]
+PLACE_DENSITY_LB_ADDON = [0.05, 0.40]
+ABC_AREA = [0, 1]
+TNS_END_PERCENT = [0, 100]
+
+[runtime]
+default_timeout_s = 600

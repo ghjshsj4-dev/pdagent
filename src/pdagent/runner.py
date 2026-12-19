@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from pdagent.benchmarks.profiler import ProcessGroupRSSMonitor, read_children_peak_rss_mb
 from pdagent.metrics import DEFAULT_ORFS_FLOW, collect_run_metrics, evaluate_validity
 from pdagent.state import DEFAULT_STATE_DIR, append_event, ensure_state_dir, save_run_context
 from pdagent.verification.manifest import create_manifest, save_manifest
@@ -103,13 +104,19 @@ def run_process_with_killpg(
         shell=False,
         start_new_session=True,
     )
+    rss_monitor = ProcessGroupRSSMonitor(proc.pid)
+    rss_monitor.start()
     try:
         output, _ = proc.communicate(timeout=timeout_s)
+        peak_rss_mb = rss_monitor.stop()
+        if peak_rss_mb <= 0.0:
+            peak_rss_mb = read_children_peak_rss_mb()
         status = "ok" if proc.returncode == 0 else "failed"
         return {
             "status": status,
             "returncode": proc.returncode,
             "duration_s": round(time.monotonic() - t0, 2),
+            "peak_rss_mb": peak_rss_mb,
             "output_tail": output[-2000:] if output else "",
         }
     except subprocess.TimeoutExpired:
@@ -122,13 +129,18 @@ def run_process_with_killpg(
             except ProcessLookupError:
                 pass
             proc.wait()
+        peak_rss_mb = rss_monitor.stop()
+        if peak_rss_mb <= 0.0:
+            peak_rss_mb = read_children_peak_rss_mb()
         return {
             "status": "timeout",
             "returncode": -1,
             "duration_s": round(time.monotonic() - t0, 2),
+            "peak_rss_mb": peak_rss_mb,
             "output_tail": f"Timed out after {timeout_s}s and killed process group.",
         }
     finally:
+        rss_monitor.stop()
         if proc.stdout:
             proc.stdout.close()
 
@@ -227,6 +239,7 @@ def run_orfs(
             "status": exec_res["status"],
             "returncode": exec_res["returncode"],
             "duration_s": exec_res["duration_s"],
+            "peak_rss_mb": exec_res.get("peak_rss_mb", 0.0),
             "valid": validity["valid"],
             "validity_reasons": validity["reasons"],
             "metrics": metrics,
