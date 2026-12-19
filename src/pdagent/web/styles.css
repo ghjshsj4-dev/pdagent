@@ -9,11 +9,12 @@ button { cursor:pointer; border-radius:6px; border:1px solid var(--border); padd
 button:hover { border-color:var(--accent); }
 .btn-primary { background:#1f6feb; border-color:#388bfd; font-weight:600; }
 .btn-stop { background:#490202; border-color:var(--err); color:#ff7b72; font-weight:600; }
+.btn-reject { background:#2b1114; border-color:var(--err); color:#ff7b72; font-weight:600; }
 .btn-ghost { background:transparent; }
 .pill { padding:2px 8px; border-radius:12px; background:#21262d; border:1px solid var(--border); font-size:12px; }
 .pill-run { border-color:var(--run); color:var(--run); } .pill-ok { border-color:var(--ok); color:var(--ok); } .pill-err { border-color:var(--err); color:var(--err); }
 .meter { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; color:var(--muted); }
-.workspace { flex:1; display:grid; grid-template-columns:430px minmax(0,1fr) 180px; min-height:0; overflow:hidden; }
+.workspace { flex:1; display:grid; grid-template-columns:460px minmax(0,1fr) 180px; min-height:0; overflow:hidden; }
 .pane { display:flex; flex-direction:column; border-right:1px solid var(--border); min-height:0; min-width:0; overflow:hidden; position:relative; }
 .pane:last-child { border-right:none; }
 .pane-head { min-height:36px; padding:4px 10px; background:var(--panel); border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; font-weight:600; font-size:12px; gap:8px; flex-wrap:wrap; }
@@ -36,17 +37,26 @@ button:hover { border-color:var(--accent); }
 .card.stage-ok { border-left:3px solid var(--ok); padding:6px 9px; display:flex; justify-content:space-between; align-items:center; }
 .card.incident { border-left:3px solid var(--err); }
 .card.approval { border-left:3px solid var(--warn); background:#1c1912; }
-.card-title { font-weight:600; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center; }
+.card.v2-card { border-left:3px solid var(--run); }
+.card-title { font-weight:600; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; }
+.btn-group { display:flex; gap:6px; align-items:center; }
 .chip { display:inline-block; padding:1px 7px; border-radius:10px; font-family:ui-monospace,monospace; font-size:11px; background:#21262d; border:1px solid var(--border); color:var(--accent); cursor:pointer; }
+.telemetry-row { display:flex; flex-wrap:wrap; gap:6px; margin:5px 0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; }
+.tpill { padding:1px 6px; border-radius:8px; background:#0d1117; border:1px solid var(--border); color:#c9d1d9; }
+.tpill-accent { border-color:var(--run); color:var(--run); }
+.best-row { background:rgba(63,185,80,0.12); }
+.v2-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:7px 10px; border-top:1px solid var(--border); background:#11161d; }
+.v2-bar select { font-size:11.5px; padding:3px 6px; }
+.v2-controls { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.v2-controls.hidden { display:none; }
 .composer { display:flex; gap:8px; padding:10px; border-top:1px solid var(--border); background:var(--panel); }
-.composer input { padding:8px 10px; font-size:13px; }
-.composer input { flex:1; }
+.composer input { padding:8px 10px; font-size:13px; flex:1; }
 .tabs { display:flex; gap:4px; }
 .tab,.dtab { background:transparent; border:none; border-bottom:2px solid transparent; border-radius:0; padding:6px 8px; color:var(--muted); font-size:12px; }
 .tab.active,.dtab.active { color:var(--text); border-bottom-color:var(--accent); }
 table { width:100%; border-collapse:collapse; font-size:11.5px; margin-top:6px; }
 th,td { text-align:left; padding:4px 5px; border-bottom:1px solid var(--border); }
-.badge-pass { color:var(--ok); } .badge-fail { color:var(--err); } .badge-nr { color:var(--muted); } .badge-ro { font-size:10px; color:var(--ok); border:1px solid var(--ok); border-radius:4px; padding:0 4px; margin-left:4px; }
+.badge-pass { color:var(--ok); font-weight:600; } .badge-fail { color:var(--err); font-weight:600; } .badge-nr { color:var(--muted); } .badge-ro { font-size:10px; color:var(--ok); border:1px solid var(--ok); border-radius:4px; padding:0 4px; margin-left:4px; }
 .console-dock { height:175px; border-top:1px solid var(--border); background:var(--panel); display:flex; flex-direction:column; }
 .console-dock.collapsed { height:34px; }
 .dock-head { height:34px; padding:0 10px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; }

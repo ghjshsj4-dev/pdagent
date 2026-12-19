@@ -11,7 +11,8 @@
     <div class="tb-left">
       <span class="brand">pdagent <small>v2.0</small></span>
       <select id="sessionSelect" title="Active session"></select>
-      <button id="newSessionBtn" class="btn-ghost" title="Create session">+ New</button>
+      <select id="profileSelect" title="Design / PDK profile for new sessions"></select>
+      <button id="newSessionBtn" class="btn-ghost" title="Create session from selected profile">+ New</button>
       <span id="designBadge" class="pill">gcd / nangate45</span>
       <span id="statusPill" class="pill pill-idle">Idle</span>
     </div>
@@ -30,6 +31,31 @@
     <aside class="pane mission-pane">
       <div class="pane-head"><span>Mission Log</span><span id="activeCpBadge" class="muted">No checkpoint</span></div>
       <div id="missionLog" class="mission-log"></div>
+      <div class="v2-bar">
+        <select id="workModeSelect" title="Workbench mode">
+          <option value="v1">Single Flow (V1)</option>
+          <option value="v2">Optimize (V2)</option>
+        </select>
+        <div id="v2Controls" class="v2-controls hidden">
+          <select id="strategySelect" title="V2 optimization strategy">
+            <option value="stage_aware_agent">stage_aware_agent</option>
+            <option value="gp_bo">gp_bo</option>
+            <option value="llm_stage_agent">llm_stage_agent</option>
+          </select>
+          <select id="budgetSelect" title="Trial budget">
+            <option value="1">1 trial</option>
+            <option value="2">2 trials</option>
+            <option value="3" selected>3 trials</option>
+            <option value="4">4 trials</option>
+            <option value="5">5 trials</option>
+          </select>
+          <select id="ragModeSelect" title="RAG knowledge mode">
+            <option value="off">RAG: off</option>
+            <option value="curated">RAG: curated</option>
+            <option value="history">RAG: history</option>
+          </select>
+        </div>
+      </div>
       <form id="composerForm" class="composer">
         <input id="goalInput" type="text" autocomplete="off" placeholder="Type a goal, question, /eco, or /fork floorplan CORE_UTILIZATION=45..." />
         <button type="submit" id="sendBtn" class="btn-primary">Send</button>

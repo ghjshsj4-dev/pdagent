@@ -2,7 +2,18 @@ const STAGES = [
   ["synth", "Synthesis"], ["floorplan", "Floorplan & PDN"], ["place", "Placement"],
   ["cts", "Clock tree"], ["route", "Routing"], ["finish", "Signoff"],
 ];
-let state = { sid: "gcd_01", data: null, selectedCp: null, tab: "layout", dtab: "orfs", activeImg: null, zoom: 1, panX: 0, panY: 0 };
+let state = {
+  sid: "gcd_01",
+  profiles: [],
+  data: null,
+  selectedCp: null,
+  tab: "layout",
+  dtab: "orfs",
+  activeImg: null,
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+};
 const $ = (id) => document.getElementById(id);
 
 let activeEventSource = null;
@@ -17,6 +28,11 @@ function escHtml(v) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function fmtNum(v, digits = 2, suffix = "") {
+  if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
+  return `${Number(v).toFixed(digits)}${suffix}`;
 }
 
 function appendMissionCard(className, titleText, subtitleText, bodyText, borderLeft = null) {
@@ -55,9 +71,45 @@ async function api(path, body = null) {
   return j;
 }
 
+async function loadProfiles() {
+  try {
+    const { profiles } = await api("/api/v1/profiles");
+    state.profiles = Array.isArray(profiles) ? profiles : [];
+  } catch {
+    state.profiles = [{ id: "gcd_nangate45", design: "gcd", platform: "nangate45", display_name: "gcd / nangate45" }];
+  }
+  const sel = $("profileSelect");
+  if (!sel) return;
+  sel.replaceChildren();
+  state.profiles.forEach((p) => {
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    opt.textContent = `${p.id} (${p.design} / ${p.platform})`;
+    sel.appendChild(opt);
+  });
+}
+
+function syncWorkModeUI() {
+  const isV2 = $("workModeSelect").value === "v2";
+  $("v2Controls").classList.toggle("hidden", !isV2);
+  $("sendBtn").textContent = isV2 ? "Optimize" : "Send";
+  $("goalInput").placeholder = isV2
+    ? "Optimization goal (e.g. Maximize valid Fmax under 0 DRC)..."
+    : "Type a goal, question, /eco, or /fork floorplan CORE_UTILIZATION=45...";
+}
+
 async function init() {
+  await loadProfiles();
+  syncWorkModeUI();
   const { sessions } = await api("/api/v1/sessions");
-  if (!sessions.length) await api("/api/v1/sessions", { session_id: "gcd_01", design: "gcd", platform: "nangate45" });
+  if (!sessions.length) {
+    const firstProf = state.profiles[0];
+    if (firstProf) {
+      await api("/api/v1/sessions", { session_id: `${firstProf.design}_01`, profile_id: firstProf.id });
+    } else {
+      await api("/api/v1/sessions", { session_id: "gcd_01", design: "gcd", platform: "nangate45" });
+    }
+  }
   await refreshSessions();
   await loadSession(state.sid);
   connectSSE();
@@ -99,7 +151,12 @@ async function loadSession(sid) {
   if (!state.selectedCp && state.data.checkpoints.length) {
     state.selectedCp = state.data.checkpoints[state.data.checkpoints.length - 1].checkpoint_id;
   }
-  if (state.selectedCp) { $("activeCpBadge").textContent = `Selected: ${state.selectedCp}`; $("tclPrompt").textContent = `${state.selectedCp}>`; }
+  if (state.selectedCp) {
+    $("activeCpBadge").textContent = `Selected: ${state.selectedCp}`;
+    $("tclPrompt").textContent = `${state.selectedCp}>`;
+  } else {
+    $("activeCpBadge").textContent = "No checkpoint";
+  }
   renderFlowMap();
   renderMissionLog();
   renderInspector();
@@ -154,16 +211,67 @@ function selectCheckpoint(cpId) {
   renderInspector();
 }
 
+function renderV2CandidateTable(summary) {
+  const trials = summary.trials || [];
+  const bestIdx = summary.best_trial ? summary.best_trial.trial_idx : null;
+  const rows = trials.map((t) => {
+    const isBest = bestIdx !== null && t.trial_idx === bestIdx;
+    const statusCls = t.valid ? "badge-pass" : "badge-fail";
+    const statusLbl = t.valid ? (isBest ? "BEST" : "PASS") : "FAIL";
+    const drcDrv = `${t.drc_errors ?? "—"} / ${t.drv_violations ?? "—"}`;
+    return `<tr class="${isBest ? "best-row" : ""}">
+      <td>${escHtml(t.branch_label || ("T" + t.trial_idx))}</td>
+      <td>${escHtml(fmtNum(t.clock_period_ns, 4))}</td>
+      <td>${escHtml(fmtNum(t.wns_ns, 4))}</td>
+      <td>${escHtml(fmtNum(t.fmax_mhz, 1))}</td>
+      <td>${escHtml(fmtNum(t.area_um2, 0))}</td>
+      <td>${escHtml(fmtNum(t.power_mw, 2))}</td>
+      <td>${escHtml(drcDrv)}</td>
+      <td class="${statusCls}">${escHtml(statusLbl)}</td>
+    </tr>`;
+  }).join("");
+  const telemetry = `<div class="telemetry-row">
+    <span class="tpill tpill-accent">Model: ${escHtml(summary.model_id || "deterministic")}</span>
+    <span class="tpill">Calls: ${escHtml(summary.llm_calls ?? 0)} · Tok: ${escHtml(summary.total_tokens ?? 0)}</span>
+    <span class="tpill">Peak RSS: ${escHtml(fmtNum(summary.peak_rss_mb, 1, " MB"))}</span>
+    <span class="tpill">RAG: ${escHtml(summary.rag_mode || "off")}</span>
+  </div>`;
+  return `${telemetry}<table><tr><th>Branch</th><th>Clk(ns)</th><th>WNS(ns)</th><th>Fmax</th><th>Area</th><th>Pwr(mW)</th><th>DRC/DRV</th><th>Status</th></tr>${rows || '<tr><td colspan="8" class="muted">No trials yet</td></tr>'}</table>`;
+}
+
 function renderMissionLog() {
   const logs = state.data.mission_log || [];
   if (!logs.length) {
-    $("missionLog").innerHTML = `<div class="card"><div class="card-title">Ready</div><p class="muted">Enter a PD goal below (e.g. <code>Run synthesis to signoff at 55% utilization</code>) to generate a FlowPlan. Zero manual stage buttons.</p></div>`;
+    $("missionLog").innerHTML = `<div class="card"><div class="card-title">Ready</div><p class="muted">Use <b>Single Flow (V1)</b> for stage-by-stage runs or switch to <b>Optimize (V2)</b> to run <code>gp_bo</code>, <code>stage_aware_agent</code>, or live <code>llm_stage_agent</code> with RAG controls.</p></div>`;
     return;
   }
   $("missionLog").innerHTML = logs.map((ev) => {
     if (ev.event === "plan_proposed") {
       const p = ev.plan;
-      return `<div class="card plan"><div class="card-title"><span>FlowPlan · ${escHtml(p.plan_id)} (${escHtml(p.envelope.mode)})</span><button class="btn-primary" data-approve-plan="${escHtml(p.plan_id)}">Approve Plan</button></div><div><b>Goal:</b> ${escHtml(p.goal)}</div><div class="muted">Stages: ${escHtml((p.stage_labels || p.stages).join(" → "))} · Knobs: ${escHtml(JSON.stringify(p.knobs))}</div></div>`;
+      return `<div class="card plan"><div class="card-title"><span>FlowPlan · ${escHtml(p.plan_id)} (${escHtml(p.envelope.mode)})</span><div class="btn-group"><button class="btn-primary" data-approve-plan="${escHtml(p.plan_id)}">Approve</button><button class="btn-reject" data-reject-plan="${escHtml(p.plan_id)}">Reject</button></div></div><div><b>Goal:</b> ${escHtml(p.goal)}</div><div class="muted">Stages: ${escHtml((p.stage_labels || p.stages).join(" → "))} · Knobs: ${escHtml(JSON.stringify(p.knobs))}</div></div>`;
+    }
+    if (ev.event === "optimize_proposed") {
+      const p = ev.proposal;
+      return `<div class="card approval"><div class="card-title"><span>V2 Optimize Proposal · ${escHtml(p.opt_id)}</span><div class="btn-group"><button class="btn-primary" data-opt-approve="${escHtml(p.opt_id)}">Approve</button><button class="btn-reject" data-opt-reject="${escHtml(p.opt_id)}">Reject</button></div></div><div><b>Goal:</b> ${escHtml(p.goal)}</div><div class="telemetry-row"><span class="tpill tpill-accent">${escHtml(p.strategy)}</span><span class="tpill">${escHtml(p.profile_id)}</span><span class="tpill">${escHtml(p.budget)} trials</span><span class="tpill">RAG: ${escHtml(p.rag_mode)}</span><span class="tpill">${escHtml(p.eval_mode)}</span></div></div>`;
+    }
+    if (ev.event === "optimize_trial_finished") {
+      const t = ev.trial;
+      const badge = t.valid ? `<span class="badge-pass">PASS</span>` : `<span class="badge-fail">FAIL</span>`;
+      return `<div class="card v2-card"><div class="card-title"><span>${escHtml(ev.strategy)} · Trial ${escHtml(t.trial_idx)}/${escHtml(t.budget)} (${escHtml(t.branch_label)})</span>${badge}</div><div class="telemetry-row"><span class="tpill tpill-accent">Model: ${escHtml(t.model_id || "deterministic")}</span><span class="tpill">Calls: ${escHtml(t.llm_calls ?? 0)} · Tok: ${escHtml(t.total_tokens ?? 0)}</span><span class="tpill">RSS: ${escHtml(fmtNum(t.peak_rss_mb, 1, " MB"))}</span></div><div class="muted">Clk: ${escHtml(fmtNum(t.clock_period_ns, 4, "ns"))} · WNS: ${escHtml(fmtNum(t.wns_ns, 4, "ns"))} · Fmax: ${escHtml(fmtNum(t.fmax_mhz, 1, " MHz"))} · Area: ${escHtml(fmtNum(t.area_um2, 1))} · Power: ${escHtml(fmtNum(t.power_mw, 3, " mW"))} · DRC/DRV: ${escHtml(t.drc_errors ?? "—")}/${escHtml(t.drv_violations ?? "—")}</div></div>`;
+    }
+    if (ev.event === "optimize_completed") {
+      const s = ev.summary;
+      const bestTxt = s.best_trial ? `Best: ${fmtNum(s.best_trial.fmax_mhz, 1, " MHz")} (${fmtNum(s.best_trial.clock_period_ns, 4, " ns")})` : "No valid candidate";
+      return `<div class="card v2-card"><div class="card-title"><span>V2 Candidate Comparison · ${escHtml(s.strategy)} (${escHtml(s.profile_id)})</span><span class="muted">${escHtml(bestTxt)}</span></div>${renderV2CandidateTable(s)}</div>`;
+    }
+    if (ev.event === "optimize_rejected") {
+      return `<div class="card incident"><div class="card-title"><span>Optimization Rejected · ${escHtml(ev.opt_id)}</span><span class="muted">${escHtml(ev.reason || "")}</span></div></div>`;
+    }
+    if (ev.event === "optimize_error") {
+      return `<div class="card incident"><div class="card-title"><span>Optimization Error · ${escHtml(ev.strategy)}</span></div><div>${escHtml(ev.error)}</div></div>`;
+    }
+    if (ev.event === "item_rejected") {
+      return `<div class="card incident"><div class="card-title"><span>Rejected ${escHtml(ev.kind)} · ${escHtml(ev.target_id)}</span><span class="muted">${escHtml(ev.reason || "")}</span></div></div>`;
     }
     if (ev.event === "stage_finished") {
       return `<div class="card stage-ok"><span><b>${escHtml(ev.stage_label || ev.stage)}</b> · ${escHtml(ev.branch_id)} · ${escHtml(ev.duration_s)}s (${escHtml(ev.verification_status)})</span><span class="chip" data-cp="${escHtml(ev.checkpoint_id)}">${escHtml(ev.checkpoint_id)}</span></div>`;
@@ -180,8 +288,10 @@ function renderMissionLog() {
       const opts = (ev.options && ev.options.length) ? ev.options : [ev.change];
       const rows = opts.map((c) => {
         const ok = c.kind === "retry" || c.kind === "rollback";
-        const btn = ok ? `<button class="btn-primary" data-approve-change="${escHtml(c.change_id)}">Approve ${escHtml(c.kind)}</button>` : `<span class="badge-fail">Manual review</span>`;
-        return `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #30363d;display:flex;justify-content:space-between;align-items:center;gap:8px"><div><div>${escHtml(c.rationale)}</div><div class="muted">Params: ${escHtml(JSON.stringify(c.params_delta))} · ~${escHtml(c.est_cost_stages)} stages</div></div>${btn}</div>`;
+        const btns = ok
+          ? `<div class="btn-group"><button class="btn-primary" data-approve-change="${escHtml(c.change_id)}">Approve ${escHtml(c.kind)}</button><button class="btn-reject" data-reject-change="${escHtml(c.change_id)}">Reject</button></div>`
+          : `<span class="badge-fail">Manual review</span>`;
+        return `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #30363d;display:flex;justify-content:space-between;align-items:center;gap:8px"><div><div>${escHtml(c.rationale)}</div><div class="muted">Params: ${escHtml(JSON.stringify(c.params_delta))} · ~${escHtml(c.est_cost_stages)} stages</div></div>${btns}</div>`;
       }).join("");
       return `<div class="card approval"><div class="card-title"><span>Strategist Proposal</span><span class="muted">${escHtml(ev.envelope_reason || "")}</span></div>${rows}</div>`;
     }
@@ -213,13 +323,26 @@ function renderMissionLog() {
   }).join("");
   $("missionLog").querySelectorAll("[data-cp]").forEach((el) => el.addEventListener("click", () => selectCheckpoint(el.dataset.cp)));
   $("missionLog").querySelectorAll("[data-approve-plan]").forEach((el) => el.addEventListener("click", async () => { el.disabled = true; await api(`/api/v1/sessions/${encodeURIComponent(state.sid)}/approve`, { plan_id: el.dataset.approvePlan }); }));
+  $("missionLog").querySelectorAll("[data-reject-plan]").forEach((el) => el.addEventListener("click", async () => { el.disabled = true; await api(`/api/v1/sessions/${encodeURIComponent(state.sid)}/reject`, { plan_id: el.dataset.rejectPlan }); await loadSession(state.sid); }));
   $("missionLog").querySelectorAll("[data-approve-change]").forEach((el) => el.addEventListener("click", async () => { el.disabled = true; await api(`/api/v1/sessions/${encodeURIComponent(state.sid)}/approve`, { change_id: el.dataset.approveChange }); }));
+  $("missionLog").querySelectorAll("[data-reject-change]").forEach((el) => el.addEventListener("click", async () => { el.disabled = true; await api(`/api/v1/sessions/${encodeURIComponent(state.sid)}/reject`, { change_id: el.dataset.rejectChange }); await loadSession(state.sid); }));
+  $("missionLog").querySelectorAll("[data-opt-approve]").forEach((el) => el.addEventListener("click", async () => { el.disabled = true; await api(`/api/v1/sessions/${encodeURIComponent(state.sid)}/optimize/decision`, { opt_id: el.dataset.optApprove, decision: "approve" }); }));
+  $("missionLog").querySelectorAll("[data-opt-reject]").forEach((el) => el.addEventListener("click", async () => { el.disabled = true; await api(`/api/v1/sessions/${encodeURIComponent(state.sid)}/optimize/decision`, { opt_id: el.dataset.optReject, decision: "reject" }); await loadSession(state.sid); }));
   $("missionLog").scrollTop = $("missionLog").scrollHeight;
 }
 
 async function renderInspector() {
   const body = $("inspectorBody");
-  if (!state.selectedCp) { body.innerHTML = `<p class="muted">Select a checkpoint node in the Flow Map to inspect its layout, QoR gates, and artifacts.</p>`; return; }
+  const v2Opt = state.data ? state.data.v2_optimize : null;
+  if (state.tab === "qor" && !state.selectedCp && v2Opt) {
+    $("canvasControls").style.display = "none";
+    body.innerHTML = `<div class="card v2-card"><div class="card-title"><span>V2 Optimization Telemetry · ${escHtml(v2Opt.strategy)} (${escHtml(v2Opt.profile_id)})</span><span class="muted">${escHtml(v2Opt.status)}</span></div>${renderV2CandidateTable(v2Opt)}</div>`;
+    return;
+  }
+  if (!state.selectedCp) {
+    body.innerHTML = `<p class="muted">Select a checkpoint node in the Flow Map to inspect its layout, QoR gates, and artifacts.</p>`;
+    return;
+  }
   try {
     const info = await api(`/api/v1/sessions/${encodeURIComponent(state.sid)}/checkpoints/${encodeURIComponent(state.selectedCp)}/artifacts`);
     const cp = info.checkpoint;
@@ -248,7 +371,10 @@ async function renderInspector() {
       const gates = info.gates || [];
       const rj = info.report_json || {};
       const gRows = gates.map((g) => `<tr><td>${escHtml(g.gate)}</td><td class="badge-${g.status === "pass" ? "pass" : g.status === "fail" ? "fail" : "nr"}">${escHtml(g.status)}</td><td>${escHtml(g.value ?? "—")}</td><td>${escHtml(g.threshold)}</td></tr>`).join("");
-      body.innerHTML = `<b>Verification:</b> ${escHtml(cp.verification_status)}<table><tr><th>Gate</th><th>Status</th><th>Value</th><th>Target</th></tr>${gRows || '<tr><td colspan="4" class="muted">Gates run at Signoff</td></tr>'}</table>` + (Object.keys(rj).length ? `<table><tr><th>Metric</th><th>Value</th></tr><tr><td>Setup WNS</td><td>${escHtml(rj.finish__timing__setup__ws ?? "—")} ns</td></tr><tr><td>Setup TNS</td><td>${escHtml(rj.finish__timing__setup__tns ?? "—")} ns</td></tr><tr><td>Utilization</td><td>${escHtml(rj.finish__design__instance__utilization ?? "—")}</td></tr><tr><td>Total Power</td><td>${escHtml(rj.finish__power__total ?? "—")} W</td></tr></table>` : "");
+      const v2Block = v2Opt
+        ? `<div class="card v2-card" style="margin-top:10px"><div class="card-title"><span>V2 Optimization Telemetry · ${escHtml(v2Opt.strategy)}</span><span class="muted">${escHtml(v2Opt.status)}</span></div>${renderV2CandidateTable(v2Opt)}</div>`
+        : "";
+      body.innerHTML = `<b>Verification:</b> ${escHtml(cp.verification_status)}<table><tr><th>Gate</th><th>Status</th><th>Value</th><th>Target</th></tr>${gRows || '<tr><td colspan="4" class="muted">Gates run at Signoff</td></tr>'}</table>` + (Object.keys(rj).length ? `<table><tr><th>Metric</th><th>Value</th></tr><tr><td>Setup WNS</td><td>${escHtml(rj.finish__timing__setup__ws ?? "—")} ns</td></tr><tr><td>Setup TNS</td><td>${escHtml(rj.finish__timing__setup__tns ?? "—")} ns</td></tr><tr><td>Utilization</td><td>${escHtml(rj.finish__design__instance__utilization ?? "—")}</td></tr><tr><td>Total Power</td><td>${escHtml(rj.finish__power__total ?? "—")} W</td></tr></table>` : "") + v2Block;
     } else {
       $("canvasControls").style.display = "none";
       body.innerHTML = `<table><tr><th>Field</th><th>Value</th></tr><tr><td>Checkpoint</td><td>${escHtml(cp.checkpoint_id)}</td></tr><tr><td>Branch</td><td>${escHtml(cp.branch_id)}</td></tr><tr><td>Variant</td><td>${escHtml(cp.variant)}</td></tr><tr><td>ODB</td><td class="muted">${escHtml(cp.odb_path)}</td></tr><tr><td>ODB SHA256</td><td class="muted">${escHtml((cp.odb_sha256 || "").slice(0, 16))}…</td></tr></table>`;
@@ -273,16 +399,46 @@ function connectSSE() {
   const es = new EventSource("/api/v1/events");
   activeEventSource = es;
   es.onmessage = () => {};
-  ["session_ready", "plan_proposed", "plan_approved", "stage_started", "stage_finished", "incident_opened", "diagnosis_posted", "approval_requested", "signoff_judged", "analysis_posted", "comparison_posted", "run_completed", "run_stopped", "tcl_executed", "oscillation_detected", "correction_stopped"].forEach((evName) => {
+  [
+    "session_ready", "plan_proposed", "plan_approved", "stage_started", "stage_finished",
+    "incident_opened", "diagnosis_posted", "approval_requested", "signoff_judged",
+    "analysis_posted", "comparison_posted", "run_completed", "run_stopped",
+    "tcl_executed", "oscillation_detected", "correction_stopped",
+    "optimize_proposed", "optimize_approved", "optimize_rejected", "optimize_started",
+    "optimize_trial_finished", "optimize_completed", "optimize_error", "item_rejected",
+  ].forEach((evName) => {
     es.addEventListener(evName, (e) => {
       const ev = JSON.parse(e.data);
-      $("eventLog").textContent += `[${ev.id}] ${ev.event} ${ev.stage || ev.checkpoint_id || ""}\n`;
+      $("eventLog").textContent += `[${ev.id}] ${ev.event} ${ev.stage || ev.checkpoint_id || ev.opt_id || ""}\n`;
       if (ev.command && Array.isArray(ev.command)) $("orfsLog").textContent += `\n$ ${ev.command.join(" ")}\n-> ${ev.status} (${ev.duration_s}s)\n`;
       const hud = $("liveHud");
-      if (ev.event === "stage_started") { hud.className = "live-hud"; hud.textContent = `Running ${ev.stage_label || ev.stage} on ${ev.branch_id || "active branch"}...`; }
-      else if (ev.event === "incident_opened") { hud.className = "live-hud hud-err"; hud.textContent = `Incident in ${ev.incident.stage}: ${(ev.incident.error_codes || []).join(", ")} — diagnosing...`; $("orfsLog").textContent += `\n[INCIDENT] ${(ev.incident.error_codes || []).join(", ")}\n${ev.incident.output_tail || ""}\n`; }
-      else if (ev.event === "diagnosis_posted") { hud.className = "live-hud hud-err"; hud.textContent = `Diagnosis: ${ev.root_cause.hypothesis}`; }
-      else if (ev.event === "stage_finished" || ev.event === "run_completed" || ev.event === "run_stopped" || ev.event === "oscillation_detected" || ev.event === "correction_stopped") { hud.className = "live-hud hidden"; }
+      if (ev.event === "stage_started") {
+        hud.className = "live-hud";
+        hud.textContent = `Running ${ev.stage_label || ev.stage} on ${ev.branch_id || "active branch"}...`;
+      } else if (ev.event === "optimize_started") {
+        const p = ev.proposal || {};
+        hud.className = "live-hud";
+        hud.textContent = `V2 Optimize (${p.strategy}, RAG=${p.rag_mode}, ${p.budget} trials) running on ${p.profile_id}...`;
+      } else if (ev.event === "optimize_trial_finished") {
+        const t = ev.trial || {};
+        hud.className = "live-hud";
+        hud.textContent = `V2 ${ev.strategy} trial ${t.trial_idx}/${t.budget}: Fmax=${fmtNum(t.fmax_mhz, 1, " MHz")} WNS=${fmtNum(t.wns_ns, 4, " ns")} (${t.model_id || "deterministic"})`;
+      } else if (ev.event === "incident_opened") {
+        hud.className = "live-hud hud-err";
+        hud.textContent = `Incident in ${ev.incident.stage}: ${(ev.incident.error_codes || []).join(", ")} — diagnosing...`;
+        $("orfsLog").textContent += `\n[INCIDENT] ${(ev.incident.error_codes || []).join(", ")}\n${ev.incident.output_tail || ""}\n`;
+      } else if (ev.event === "diagnosis_posted") {
+        hud.className = "live-hud hud-err";
+        hud.textContent = `Diagnosis: ${ev.root_cause.hypothesis}`;
+      } else if (ev.event === "optimize_error") {
+        hud.className = "live-hud hud-err";
+        hud.textContent = `Optimize error: ${ev.error}`;
+      } else if (
+        ev.event === "stage_finished" || ev.event === "run_completed" || ev.event === "run_stopped" ||
+        ev.event === "oscillation_detected" || ev.event === "correction_stopped" || ev.event === "optimize_completed"
+      ) {
+        hud.className = "live-hud hidden";
+      }
       if (ev.session_id === state.sid) {
         if (ev.checkpoint_id) state.selectedCp = ev.checkpoint_id;
         loadSession(state.sid);
@@ -293,18 +449,32 @@ function connectSSE() {
 
 window.addEventListener("beforeunload", disconnectSSE);
 
+$("workModeSelect").addEventListener("change", syncWorkModeUI);
+
 $("composerForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const txt = $("goalInput").value.trim();
+  const isV2 = $("workModeSelect").value === "v2";
+  const txt = $("goalInput").value.trim() || (isV2 ? "Maximize valid Fmax with 0 DRC" : "");
   if (!txt) return;
   $("goalInput").value = "";
   $("sendBtn").disabled = true;
-  appendMissionCard("card user-prompt-card", "You", "Working...", txt, "3px solid #8b949e");
+  appendMissionCard("card user-prompt-card", "You", isV2 ? "Optimize (V2)" : "Working...", txt, "3px solid #8b949e");
   try {
     if (txt.startsWith("/stop")) { await api(`/api/v1/sessions/${encodeURIComponent(state.sid)}/stop`, {}); return; }
     if (txt.startsWith("/tcl ") && state.selectedCp) {
       const res = await api(`/api/v1/sessions/${encodeURIComponent(state.sid)}/tcl`, { checkpoint_id: state.selectedCp, command: txt.slice(5).trim() });
       $("tclOut").textContent += `\n${state.selectedCp}> ${res.command}\n${res.output}\n(${res.duration_s}s)\n`;
+      return;
+    }
+    if (isV2 && !txt.startsWith("/")) {
+      await api(`/api/v1/sessions/${encodeURIComponent(state.sid)}/optimize`, {
+        goal: txt,
+        strategy: $("strategySelect").value,
+        budget: Number($("budgetSelect").value),
+        rag_mode: $("ragModeSelect").value,
+        autonomy_mode: $("modeSelect").value,
+      });
+      await loadSession(state.sid);
       return;
     }
     const low = txt.toLowerCase();
@@ -356,10 +526,11 @@ $("sessionSelect").addEventListener("change", (e) => {
   loadSession(e.target.value);
 });
 $("newSessionBtn").addEventListener("click", async () => {
-  const sid = prompt("New session ID (e.g. gcd_02 or aes_01):", `gcd_${Date.now().toString().slice(-3)}`);
+  const profId = $("profileSelect").value || "gcd_nangate45";
+  const suggested = `${profId}_${Date.now().toString().slice(-3)}`;
+  const sid = prompt(`New session ID for profile '${profId}':`, suggested);
   if (!sid) return;
-  const design = sid.startsWith("aes") ? "aes" : "gcd";
-  await api("/api/v1/sessions", { session_id: sid, design, platform: "nangate45" });
+  await api("/api/v1/sessions", { session_id: sid, profile_id: profId });
   await refreshSessions();
   state.selectedCp = null;
   connectSSE();

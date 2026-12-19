@@ -78,6 +78,9 @@ def make_handler(
             if path == "/api/v1/health":
                 self._send_json(daemon.health())
                 return
+            if path == "/api/v1/profiles":
+                self._send_json({"profiles": daemon.list_profiles()})
+                return
             if path == "/api/v2/status":
                 import pdagent
                 from pdagent.benchmarks.schema import DEFAULT_STRATEGIES
@@ -89,7 +92,7 @@ def make_handler(
                     {
                         "version": pdagent.__version__,
                         "designs": [p.id for p in reg.list_profiles()],
-                        "strategies": list(DEFAULT_STRATEGIES) + ["random_search", "autotuner_adapter", "gp_bo"],
+                        "strategies": list(DEFAULT_STRATEGIES) + ["random_search", "autotuner_adapter", "gp_bo", "llm_stage_agent"],
                         "stage_skills": [s.stage for s in list_stage_skill_specs()],
                         "health": daemon.health(),
                     }
@@ -270,12 +273,31 @@ def make_handler(
             if path == "/api/v1/sessions":
                 try:
                     sid = str(body.get("session_id", "default"))
-                    sess = daemon.get_or_create_session(sid, design=str(body.get("design", "gcd")), platform=str(body.get("platform", "nangate45")))
+                    profile_id = body.get("profile_id")
+                    sess = daemon.get_or_create_session(
+                        sid,
+                        design=str(body.get("design", "gcd")),
+                        platform=str(body.get("platform", "nangate45")),
+                        profile_id=str(profile_id) if profile_id else None,
+                    )
                     self._send_json({"session_id": sid, "design": sess.mental_model.state["design"]}, 201)
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, 400)
                 return
             parts = path.split("/")
+            if len(parts) == 7 and parts[:4] == ["", "api", "v1", "sessions"] and parts[5] == "optimize" and parts[6] == "decision":
+                sid = parts[4]
+                try:
+                    res = daemon.decide_optimize(
+                        sid,
+                        opt_id=str(body["opt_id"]),
+                        decision=str(body["decision"]),
+                        reason=str(body.get("reason", "Rejected by user")),
+                    )
+                    self._send_json(res, 202 if res.get("status") == "queued" else 200)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, 400)
+                return
             if len(parts) == 6 and parts[:4] == ["", "api", "v1", "sessions"]:
                 sid, action = parts[4], parts[5]
                 try:
@@ -288,6 +310,33 @@ def make_handler(
                         return
                     if action == "approve":
                         self._send_json(daemon.approve_async(sid, plan_id=body.get("plan_id"), change_id=body.get("change_id")), 202)
+                        return
+                    if action == "reject":
+                        self._send_json(
+                            daemon.reject_item(
+                                sid,
+                                plan_id=body.get("plan_id"),
+                                change_id=body.get("change_id"),
+                                opt_id=body.get("opt_id"),
+                                reason=str(body.get("reason", "Rejected by user")),
+                            ),
+                            200,
+                        )
+                        return
+                    if action == "optimize":
+                        res = daemon.optimize_session(
+                            sid,
+                            goal=str(body.get("goal", "Maximize valid Fmax with 0 DRC")),
+                            strategy=str(body.get("strategy", "stage_aware_agent")),
+                            budget=int(body.get("budget", 3)),
+                            rag_mode=str(body.get("rag_mode", "off")),
+                            eval_mode=str(body.get("eval_mode", "auto")),
+                            autonomy_mode=str(body.get("autonomy_mode", body.get("mode", "guided"))),
+                            seed=int(body.get("seed", 42)),
+                            num_cores=int(body.get("num_cores", 2)),
+                            auto_approve=bool(body.get("auto_approve", False)),
+                        )
+                        self._send_json(res, 202 if res.get("status") == "queued" else 200)
                         return
                     if action == "stop":
                         self._send_json(daemon.stop_run(sid), 200)
