@@ -16,6 +16,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -34,13 +35,16 @@ _SAFE_VAR_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 @contextmanager
 def openroad_lock(lock_path: Path = GLOBAL_LOCK_PATH) -> Iterator[None]:
     """Single global exclusive non-blocking lock shared by runner, metrics STA, and MCP."""
-    Path(lock_path).parent.mkdir(parents=True, exist_ok=True)
-    with Path(lock_path).open("a+", encoding="utf-8") as lock_file:
+    resolved = Path(lock_path)
+    if resolved.exists() and resolved.is_dir():
+        resolved = resolved / ".openroad.lock"
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    with resolved.open("a+", encoding="utf-8") as lock_file:
         try:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError(
-                f"Another OpenROAD or MCP process holds {lock_path}. "
+                f"Another OpenROAD or MCP process holds {resolved}. "
                 "Wait for it to finish before starting a new run."
             ) from exc
         try:
@@ -62,14 +66,46 @@ def make_unique_run_id(params: dict[str, Any], prefix: str = "run") -> str:
 
 
 def _load_orfs_env(orfs_flow: Path = DEFAULT_ORFS_FLOW) -> dict[str, str]:
-    """Source ../env.sh from flow/ using clean system PATH (stripping active venv)."""
+    """Source ../env.sh from flow/ using clean ORFS PATH (preserving /opt/orfs-python, stripping pdagent .venv)."""
     clean_env = dict(os.environ)
-    venv_dir = clean_env.pop("VIRTUAL_ENV", None)
-    if venv_dir and "PATH" in clean_env:
-        venv_bin = str(Path(venv_dir) / "bin")
-        clean_env["PATH"] = os.pathsep.join(
-            part for part in clean_env["PATH"].split(os.pathsep) if part != venv_bin
-        )
+    orfs_root = str(Path(orfs_flow).resolve().parent)
+    strip_dirs: set[str] = set()
+
+    # Only strip VIRTUAL_ENV if it is a local .venv (never strip ORFS's /opt/orfs-python)
+    venv_dir = clean_env.get("VIRTUAL_ENV")
+    if venv_dir and (Path(venv_dir).name == ".venv" or ".venv" in Path(venv_dir).parts) and not venv_dir.startswith(orfs_root):
+        clean_env.pop("VIRTUAL_ENV", None)
+        strip_dirs.add(str(Path(venv_dir) / "bin"))
+
+    exe_path = Path(sys.executable)
+    if ".venv" in exe_path.parts or ".venv" in exe_path.resolve().parts:
+        strip_dirs.add(str(exe_path.parent))
+        strip_dirs.add(str(exe_path.resolve().parent))
+
+    # Strip outer Make variables and pdagent-only PYTHONPATH entries without wiping ORFS paths
+    for var in ("PYTHONHOME", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES"):
+        clean_env.pop(var, None)
+    if "PYTHONPATH" in clean_env:
+        kept_pp = [
+            part for part in clean_env["PYTHONPATH"].split(os.pathsep)
+            if part and part not in (".", "src") and not part.endswith("/pdagent/src")
+        ]
+        if kept_pp:
+            clean_env["PYTHONPATH"] = os.pathsep.join(kept_pp)
+        else:
+            clean_env.pop("PYTHONPATH", None)
+
+    path_parts = [
+        part
+        for part in clean_env.get("PATH", "").split(os.pathsep)
+        if part
+        and part not in strip_dirs
+        and not (part.endswith("/.venv/bin") and not part.startswith(orfs_root))
+    ]
+    orfs_py_bin = Path("/opt/orfs-python/bin")
+    if orfs_py_bin.is_dir() and str(orfs_py_bin) not in path_parts:
+        path_parts.insert(0, str(orfs_py_bin))
+    clean_env["PATH"] = os.pathsep.join(path_parts)
     proc = subprocess.run(
         ["/bin/bash", "-c", "source ../env.sh >/dev/null 2>&1 && env -0"],
         cwd=str(orfs_flow),

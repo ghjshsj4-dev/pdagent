@@ -1,0 +1,141 @@
+name: PDAgent CI & Multi-PDK Qualification
+
+on:
+  push:
+    branches: [main, v2-dev]
+  pull_request:
+    branches: [main, v2-dev]
+  schedule:
+    # Weekly Sunday 03:00 UTC multi-PDK live ORFS qualification
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      run_live_orfs:
+        description: "Run 4-core / 16 GB live ORFS multi-PDK qualification"
+        type: boolean
+        default: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline-suite:
+    name: Offline Regression (109 tests + Surrogate Benchmark)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pdagent in .venv
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --no-deps -e .
+          .venv/bin/python -c "import pdagent; print(pdagent.__version__, pdagent.__file__)"
+
+      - name: Run 109 offline unit & integration tests
+        run: make test
+
+      - name: Run offline surrogate benchmark smoke check
+        run: |
+          PYTHONPATH=src:. .venv/bin/pdagent-bench \
+            --mode surrogate \
+            --budget 5 \
+            --seed 42 \
+            --out state/benchmarks/ci
+
+      - name: Upload surrogate benchmark artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: surrogate-benchmark-report
+          path: |
+            state/benchmarks/ci/benchmark_report.json
+            state/benchmarks/ci/benchmark_report.md
+
+  live-orfs-qualification:
+    name: Live ORFS Qualification (${{ matrix.design_id }})
+    needs: offline-suite
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.run_live_orfs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: openroad/orfs:26Q4-615-g8ba54e723
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - design_id: gcd_nangate45
+            platform: nangate45
+            design: gcd
+            config: ./designs/nangate45/gcd/config.mk
+            run_live_tests: true
+          - design_id: aes_nangate45
+            platform: nangate45
+            design: aes
+            config: ./designs/nangate45/aes/config.mk
+            run_live_tests: false
+          - design_id: gcd_sky130hd
+            platform: sky130hd
+            design: gcd
+            config: ./designs/sky130hd/gcd/config.mk
+            run_live_tests: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up pdagent .venv inside ORFS container
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --no-deps -e .
+          .venv/bin/python -c "import pdagent; print(pdagent.__version__, pdagent.__file__)"
+
+      - name: Run live ORFS flow (${{ matrix.design_id }})
+        run: |
+          bash -lc '
+            cd /OpenROAD-flow-scripts/flow
+            source ../env.sh
+            make DESIGN_CONFIG="${{ matrix.config }}" FLOW_VARIANT="ci_${{ matrix.design_id }}" NUM_CORES=4
+          '
+
+      - name: Collect & verify canonical metrics (${{ matrix.design_id }})
+        run: |
+          mkdir -p state/benchmarks/live
+          PYTHONPATH=src:. .venv/bin/python - << 'PY'
+          import json
+          from pathlib import Path
+          from pdagent.metrics import collect_run_metrics
+
+          m = collect_run_metrics(
+              platform="${{ matrix.platform }}",
+              design="${{ matrix.design }}",
+              variant="ci_${{ matrix.design_id }}",
+              include_sta=True,
+          )
+          out = Path("state/benchmarks/live/ci_${{ matrix.design_id }}_metrics.json")
+          out.write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(m, indent=2))
+          assert m["worst_slack_ns"] is not None, "Missing worst_slack_ns"
+          assert m["drc_errors"] is not None, "Missing drc_errors"
+          assert m["drv_total"] is not None, "Missing drv_total"
+          assert m["flow_errors"] == 0, f"flow_errors={m['flow_errors']}"
+          PY
+
+      - name: Run full live ORFS test suite (gcd_nangate45)
+        if: matrix.run_live_tests
+        run: |
+          make smoke
+          make test-live
+
+      - name: Upload live qualification metrics
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-orfs-${{ matrix.design_id }}
+          path: state/benchmarks/live/ci_${{ matrix.design_id }}_metrics.json
