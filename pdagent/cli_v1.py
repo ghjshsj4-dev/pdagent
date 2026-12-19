@@ -3,31 +3,37 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
-import sys
 import urllib.request
 
 from pdagent.server.api import create_daemon_server
 from pdagent.server.daemon import PDAgentDaemon
 
 
-def _req(url: str, payload: dict | None = None) -> dict:
+def _req(url: str, payload: dict | None = None, token: str | None = None) -> dict:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"Content-Type": "application/json"} if data is not None else {}
+    headers: dict[str, str] = {}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["X-PDAgent-Token"] = token
     req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
     with urllib.request.urlopen(req, timeout=60) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="pdagent", description="pdagent v1.0 daemon & CLI client")
     p.add_argument("--url", default="http://127.0.0.1:8000", help="pdagentd base URL")
+    p.add_argument("--token", default=os.environ.get("PDAGENT_TOKEN"), help="X-PDAgent-Token for authenticated daemons")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sv = sub.add_parser("serve", help="Run pdagentd REST + SSE daemon")
-    sv.add_argument("--host", default="0.0.0.0")
+    sv.add_argument("--host", default="127.0.0.1")
     sv.add_argument("--port", type=int, default=8000)
     sv.add_argument("--sessions-root", default="state/sessions")
+    sv.add_argument("--auth-token", default=os.environ.get("PDAGENT_TOKEN"), help="Explicit bearer/header token (auto-generated for non-loopback hosts)")
 
     sub.add_parser("health", help="Show daemon RAM/disk/lock/session telemetry")
 
@@ -47,14 +53,21 @@ def main(argv: list[str] | None = None) -> int:
     tc.add_argument("tcl_cmd")
 
     sub.add_parser("attach", help="Stream live daemon SSE events to terminal")
+    return p
 
+
+def main(argv: list[str] | None = None) -> int:
+    p = build_parser()
     args = p.parse_args(argv)
     base = args.url.rstrip("/")
+    token = args.token
 
     if args.cmd == "serve":
         daemon = PDAgentDaemon(sessions_root=Path(args.sessions_root))
-        srv = create_daemon_server(daemon, host=args.host, port=args.port)
+        srv = create_daemon_server(daemon, host=args.host, port=args.port, auth_token=args.auth_token)
         print(f"pdagentd listening on http://{args.host}:{args.port}", flush=True)
+        if getattr(srv, "require_auth", False):
+            print(f"pdagentd auth enabled (X-PDAgent-Token): {getattr(srv, 'auth_token', '')}", flush=True)
         try:
             srv.serve_forever()
         except KeyboardInterrupt:
@@ -65,11 +78,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "health":
-        print(json.dumps(_req(f"{base}/api/v1/health"), indent=2))
+        print(json.dumps(_req(f"{base}/api/v1/health", token=token), indent=2))
         return 0
 
     if args.cmd == "create":
-        print(json.dumps(_req(f"{base}/api/v1/sessions", {"session_id": args.session_id, "design": args.design, "platform": args.platform}), indent=2))
+        print(json.dumps(_req(f"{base}/api/v1/sessions", {"session_id": args.session_id, "design": args.design, "platform": args.platform}, token=token), indent=2))
         return 0
 
     if args.cmd == "stage":
@@ -77,11 +90,11 @@ def main(argv: list[str] | None = None) -> int:
         for kv in args.param:
             k, v = kv.split("=", 1)
             params[k.strip()] = v.strip()
-        print(json.dumps(_req(f"{base}/api/v1/sessions/{args.session_id}/stage", {"stage": args.stage, "params": params}), indent=2))
+        print(json.dumps(_req(f"{base}/api/v1/sessions/{args.session_id}/stage", {"stage": args.stage, "params": params}, token=token), indent=2))
         return 0
 
     if args.cmd == "tcl":
-        res = _req(f"{base}/api/v1/sessions/{args.session_id}/tcl", {"checkpoint_id": args.checkpoint_id, "command": args.tcl_cmd})
+        res = _req(f"{base}/api/v1/sessions/{args.session_id}/tcl", {"checkpoint_id": args.checkpoint_id, "command": args.tcl_cmd}, token=token)
         print(res.get("output", ""))
         return 0
 

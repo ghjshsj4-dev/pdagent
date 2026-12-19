@@ -57,7 +57,15 @@ class TestContractsAndPlannerP2(unittest.TestCase):
                 if target == "finish":
                     ldir = flow_root / "logs" / "nangate45" / "gcd" / variant
                     ldir.mkdir(parents=True, exist_ok=True)
-                    (ldir / "6_report.json").write_text(json.dumps({"finish__timing__setup__ws": 0.05, "finish__timing__hold__ws": 0.02, "detailedroute__route__drc_errors": 0, "finish__power__total": 0.003}))
+                    (ldir / "6_report.json").write_text(json.dumps({
+                        "finish__timing__setup__ws": 0.05,
+                        "finish__timing__hold__ws": 0.02,
+                        "detailedroute__route__drc_errors": 0,
+                        "finish__timing__drv__max_slew": 0,
+                        "finish__timing__drv__max_cap": 0,
+                        "finish__timing__drv__max_fanout": 0,
+                        "finish__power__total": 0.003,
+                    }))
                 return {"status": "ok", "returncode": 0, "duration_s": 0.1, "output_tail": "ok"}
             return _run
 

@@ -1,9 +1,9 @@
 {
   "active_branch": {
-    "branch_id": "branch_001",
+    "branch_id": "branch_003",
     "current_stage": "floorplan",
-    "parent_branch_id": null,
-    "parent_checkpoint_id": null
+    "parent_branch_id": "branch_001",
+    "parent_checkpoint_id": "cp_001_synth"
   },
   "attempts": [
     {
@@ -77,6 +77,54 @@
       "stage": "floorplan",
       "status": "ok",
       "variant": "gcd_01_a006"
+    },
+    {
+      "attempt_id": "attempt_007",
+      "branch_id": "branch_001",
+      "config_fingerprint": "eeaf10125868c458fe008781c7c25940b94570ec916bb9e48c8e466a0cc68f52",
+      "duration_s": 67.74,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_004_cts",
+      "stage": "route",
+      "status": "ok",
+      "variant": "gcd_01_a007"
+    },
+    {
+      "attempt_id": "attempt_008",
+      "branch_id": "branch_001",
+      "config_fingerprint": "eef2003398368c23e6329aff008d226f92f6b38fddfc5bcdbec38c6f82e5c84e",
+      "duration_s": 12.3,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_006_route",
+      "stage": "finish",
+      "status": "ok",
+      "variant": "gcd_01_a008"
+    },
+    {
+      "attempt_id": "attempt_009",
+      "branch_id": "branch_001",
+      "config_fingerprint": "eef2003398368c23e6329aff008d226f92f6b38fddfc5bcdbec38c6f82e5c84e",
+      "duration_s": 5.2,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_006_route",
+      "stage": "finish",
+      "status": "ok",
+      "variant": "gcd_01_a009"
+    },
+    {
+      "attempt_id": "attempt_010",
+      "branch_id": "branch_003",
+      "config_fingerprint": "c11d44e57ba9c31ba967c680fc016ba795a95c4551030c48aaf7297c57ac1b18",
+      "duration_s": 7.51,
+      "error": null,
+      "input_variant": null,
+      "parent_checkpoint_id": "cp_001_synth",
+      "stage": "floorplan",
+      "status": "ok",
+      "variant": "gcd_01_a010"
     }
   ],
   "design": {
@@ -91,7 +139,7 @@
     "top_module": "gcd"
   },
   "execution_budget": {
-    "global_rollbacks_used": 0,
+    "global_rollbacks_used": 1,
     "local_retries_used": {
       "cts": 0,
       "finish": 0,
@@ -103,7 +151,7 @@
     "max_global_rollbacks": 1,
     "max_local_retries_per_stage": 2,
     "max_total_attempts": 10,
-    "total_attempts_used": 6
+    "total_attempts_used": 10
   },
   "guidelines": [
     {
@@ -119,49 +167,49 @@
     }
   ],
   "hypotheses": [],
-  "revision": 13,
+  "revision": 22,
   "schema_version": "0.9.0",
   "session_id": "gcd_01",
   "stages": {
     "cts": {
-      "accepted_checkpoint_id": "cp_004_cts",
+      "accepted_checkpoint_id": null,
       "duration_s": 11.26,
       "error": null,
       "last_attempt_id": "attempt_004",
       "metrics": {},
-      "status": "passed"
+      "status": "not_started"
     },
     "finish": {
       "accepted_checkpoint_id": null,
-      "duration_s": null,
+      "duration_s": 5.2,
       "error": null,
-      "last_attempt_id": null,
+      "last_attempt_id": "attempt_009",
       "metrics": {},
       "status": "not_started"
     },
     "floorplan": {
-      "accepted_checkpoint_id": "cp_005_floorplan",
-      "duration_s": 7.53,
+      "accepted_checkpoint_id": "cp_009_floorplan",
+      "duration_s": 7.51,
       "error": null,
-      "last_attempt_id": "attempt_006",
+      "last_attempt_id": "attempt_010",
       "metrics": {},
       "status": "passed"
     },
     "place": {
-      "accepted_checkpoint_id": "cp_003_place",
+      "accepted_checkpoint_id": null,
       "duration_s": 5.27,
       "error": null,
       "last_attempt_id": "attempt_003",
       "metrics": {},
-      "status": "passed"
+      "status": "not_started"
     },
     "route": {
       "accepted_checkpoint_id": null,
-      "duration_s": 0.85,
-      "error": "ORFS stage route exited with return code 2",
-      "last_attempt_id": "attempt_005",
+      "duration_s": 67.74,
+      "error": null,
+      "last_attempt_id": "attempt_007",
       "metrics": {},
-      "status": "failed"
+      "status": "not_started"
     },
     "synth": {
       "accepted_checkpoint_id": "cp_001_synth",

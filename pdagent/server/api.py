@@ -1,17 +1,38 @@
 """Stdlib ThreadingHTTPServer REST + SSE API for pdagentd."""
 from __future__ import annotations
 
+import hmac
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 from pathlib import Path
 import queue
-from urllib.parse import urlparse
+import secrets
+from urllib.parse import unquote, urlparse
 
 from pdagent.server.daemon import PDAgentDaemon
+from pdagent.v1.eco_operator import ECOOperation
 
 
-def make_handler(daemon: PDAgentDaemon, web_dir: Path | None = None):
+def is_loopback_host(host: str) -> bool:
+    """Return True only when host is strictly a loopback address or localhost."""
+    normalized = (host or "").strip().lower()
+    if normalized in ("localhost", "127.0.0.1", "::1"):
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
+
+
+def make_handler(
+    daemon: PDAgentDaemon,
+    web_dir: Path | None = None,
+    *,
+    auth_token: str | None = None,
+    require_auth: bool = False,
+):
     static_root = Path(web_dir) if web_dir else Path(__file__).resolve().parent.parent / "web"
 
     class Handler(BaseHTTPRequestHandler):
@@ -33,6 +54,25 @@ def make_handler(daemon: PDAgentDaemon, web_dir: Path | None = None):
             raw = self.rfile.read(n).decode("utf-8") if n else "{}"
             return json.loads(raw) if raw.strip() else {}
 
+        def _check_auth(self) -> bool:
+            if not require_auth:
+                return True
+            if not auth_token:
+                self._send_json({"error": "Server authentication misconfigured"}, HTTPStatus.UNAUTHORIZED)
+                return False
+            provided = (self.headers.get("X-PDAgent-Token") or "").strip()
+            if not provided:
+                auth_hdr = (self.headers.get("Authorization") or "").strip()
+                if auth_hdr.lower().startswith("bearer "):
+                    provided = auth_hdr[7:].strip()
+            if not provided or not hmac.compare_digest(provided, auth_token):
+                self._send_json(
+                    {"error": "Unauthorized: valid X-PDAgent-Token or Authorization Bearer token required."},
+                    HTTPStatus.UNAUTHORIZED,
+                )
+                return False
+            return True
+
         def do_GET(self) -> None:
             path = urlparse(self.path).path.rstrip("/") or "/"
             if path == "/api/v1/health":
@@ -49,8 +89,6 @@ def make_handler(daemon: PDAgentDaemon, web_dir: Path | None = None):
                     self._send_json({"error": str(exc)}, 400)
                 return
             parts = path.split("/")
-            if len(parts) == 7 and parts[:4] == ["", "api", "v1", "sessions"] and parts[5] == "checkpoints":
-                pass
             if len(parts) == 8 and parts[:4] == ["", "api", "v1", "sessions"] and parts[5] == "checkpoints" and parts[7] == "svg":
                 sid, cp_id = parts[4], parts[6]
                 try:
@@ -83,13 +121,16 @@ def make_handler(daemon: PDAgentDaemon, web_dir: Path | None = None):
                     self._send_json({"error": str(exc)}, 404)
                 return
             if len(parts) == 9 and parts[:4] == ["", "api", "v1", "sessions"] and parts[5] == "checkpoints" and parts[7] == "image":
-                sid, cp_id, img_name = parts[4], parts[6], parts[8]
+                sid, cp_id, img_name = parts[4], parts[6], unquote(parts[8])
                 try:
                     sess = daemon.get_or_create_session(sid)
                     cp = sess.ledger.get_checkpoint(cp_id)
                     rep_dir = (daemon.backend.orfs_flow / "reports" / cp.platform / cp.design / cp.variant).resolve()
                     fpath = (rep_dir / img_name).resolve()
-                    if not str(fpath).startswith(str(rep_dir)) or not fpath.is_file():
+                    if not fpath.is_relative_to(rep_dir):
+                        self._send_json({"error": "Forbidden path"}, HTTPStatus.FORBIDDEN)
+                        return
+                    if not fpath.is_file():
                         self._send_json({"error": "Image not found"}, 404)
                         return
                     ctype = "image/webp" if fpath.suffix.lower() == ".webp" else "image/png"
@@ -125,9 +166,13 @@ def make_handler(daemon: PDAgentDaemon, web_dir: Path | None = None):
                     daemon.bus.unsubscribe(q)
                 return
             # Static web cockpit files (P3)
-            rel = "index.html" if path == "/" else path.lstrip("/")
-            fpath = (static_root / rel).resolve()
-            if static_root.exists() and str(fpath).startswith(str(static_root.resolve())) and fpath.is_file():
+            rel = "index.html" if path == "/" else unquote(path.lstrip("/"))
+            static_resolved = static_root.resolve()
+            fpath = (static_resolved / rel).resolve()
+            if not fpath.is_relative_to(static_resolved):
+                self._send_json({"error": "Forbidden path"}, HTTPStatus.FORBIDDEN)
+                return
+            if static_root.exists() and fpath.is_file():
                 ctype = {".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".svg": "image/svg+xml"}.get(fpath.suffix, "application/octet-stream")
                 raw = fpath.read_bytes()
                 self.send_response(200)
@@ -139,6 +184,8 @@ def make_handler(daemon: PDAgentDaemon, web_dir: Path | None = None):
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
 
         def do_POST(self) -> None:
+            if not self._check_auth():
+                return
             path = urlparse(self.path).path.rstrip("/")
             try:
                 body = self._read_json()
@@ -177,7 +224,23 @@ def make_handler(daemon: PDAgentDaemon, web_dir: Path | None = None):
                         self._send_json(daemon.fork_async(sid, stage=str(body["stage"]), params=body.get("params") or {}), 202)
                         return
                     if action == "eco":
-                        self._send_json(daemon.run_eco_async(sid, checkpoint_id=str(body["checkpoint_id"]), eco_tcl=str(body.get("eco_tcl", "repair_timing -setup"))), 202)
+                        if "eco_tcl" in body:
+                            self._send_json(
+                                {"error": "Raw eco_tcl is forbidden; use typed 'operation' (repair_timing_setup, repair_timing_hold, repair_design) and optional numeric 'flags'."},
+                                400,
+                            )
+                            return
+                        operation = body.get("operation", ECOOperation.REPAIR_TIMING_SETUP.value)
+                        flags = body.get("flags")
+                        self._send_json(
+                            daemon.run_eco_async(
+                                sid,
+                                checkpoint_id=str(body["checkpoint_id"]),
+                                operation=operation,
+                                flags=flags,
+                            ),
+                            202,
+                        )
                         return
                     if action == "compare":
                         self._send_json(daemon.compare_session_checkpoints(sid, cp_a=str(body["cp_a"]), cp_b=str(body["cp_b"])), 200)
@@ -194,5 +257,22 @@ def make_handler(daemon: PDAgentDaemon, web_dir: Path | None = None):
     return Handler
 
 
-def create_daemon_server(daemon: PDAgentDaemon, host: str = "127.0.0.1", port: int = 8000) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), make_handler(daemon))
+def create_daemon_server(
+    daemon: PDAgentDaemon,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    *,
+    auth_token: str | None = None,
+    web_dir: Path | None = None,
+) -> ThreadingHTTPServer:
+    require_auth = (not is_loopback_host(host)) or (auth_token is not None)
+    resolved_token = auth_token
+    if require_auth and not resolved_token:
+        resolved_token = secrets.token_urlsafe(32)
+    srv = ThreadingHTTPServer(
+        (host, port),
+        make_handler(daemon, web_dir=web_dir, auth_token=resolved_token, require_auth=require_auth),
+    )
+    srv.auth_token = resolved_token  # type: ignore[attr-defined]
+    srv.require_auth = require_auth  # type: ignore[attr-defined]
+    return srv

@@ -19,6 +19,7 @@ from pdagent.execution.stage_catalog import OPENROAD_BIN
 VALID_MODES = frozenset({"READ_ONLY", "SANDBOX", "EXPERT_RAW_TCL"})
 
 # Strict command allowlist for READ_ONLY interactive inspection queries.
+# Commands must either be explicitly listed here or match _READ_ONLY_CMD_RE (report_*, get_*, all_*).
 READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "report_wns",
     "report_tns",
@@ -29,7 +30,6 @@ READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "report_clock_skew",
     "report_clock_min_period",
     "report_floating_nets",
-    "report_tns",
     "all_clocks",
     "all_inputs",
     "all_outputs",
@@ -38,21 +38,57 @@ READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "ord::openroad_version",
 })
 
-_FORBIDDEN_RAW_TOKENS = re.compile(r"[;\n\r`]|\[|\b(?:exec|source|file|open|write_db|write_def|write_sdc|exit)\b")
+_READ_ONLY_CMD_RE = re.compile(r"^(?:report|get|all)_[a-z][a-z0-9_]*$")
+_FORBIDDEN_META_RE = re.compile(r"[><|;$\[\]`\n\r\\\"\x00{}]")
+_FORBIDDEN_KEYWORDS: frozenset[str] = frozenset({
+    "eval",
+    "uplevel",
+    "puts",
+    "exec",
+    "source",
+    "file",
+    "open",
+    "close",
+    "socket",
+    "load",
+    "interp",
+    "rename",
+    "proc",
+    "set",
+    "unset",
+    "write_db",
+    "write_def",
+    "write_sdc",
+    "exit",
+})
+_SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9_.:/*+-]+$")
 
 
 def validate_readonly_query(cmd: str) -> str:
     """Ensure a user/agent READ_ONLY console query is a single allowlisted inspection command."""
+    if not isinstance(cmd, str):
+        raise ValueError("Tcl query must be a string.")
     stripped = cmd.strip()
     if not stripped:
         raise ValueError("Empty Tcl query.")
-    if _FORBIDDEN_RAW_TOKENS.search(stripped):
-        raise PermissionError(f"Blocked forbidden Tcl construct in READ_ONLY mode: {stripped!r}")
-    head = stripped.split()[0]
-    if head not in READ_ONLY_COMMANDS:
+    if _FORBIDDEN_META_RE.search(stripped):
+        raise PermissionError(f"Blocked forbidden Tcl metacharacter/redirection in READ_ONLY mode: {stripped!r}")
+
+    tokens = stripped.split()
+    head = tokens[0]
+    if head in _FORBIDDEN_KEYWORDS:
+        raise PermissionError(f"Blocked forbidden Tcl command {head!r} in READ_ONLY mode.")
+    if head not in READ_ONLY_COMMANDS and not _READ_ONLY_CMD_RE.match(head):
         raise PermissionError(
-            f"Command {head!r} is not allowed in READ_ONLY mode. Allowed: {sorted(READ_ONLY_COMMANDS)}"
+            f"Command {head!r} is not allowed in READ_ONLY mode. Allowed: report_*, get_*, all_*, or {sorted(READ_ONLY_COMMANDS)}"
         )
+
+    for tok in tokens[1:]:
+        if tok in _FORBIDDEN_KEYWORDS:
+            raise PermissionError(f"Blocked forbidden Tcl keyword {tok!r} in READ_ONLY mode.")
+        if not _SAFE_ARG_RE.match(tok):
+            raise PermissionError(f"Blocked unsafe Tcl argument token {tok!r} in READ_ONLY mode.")
+
     return stripped
 
 
