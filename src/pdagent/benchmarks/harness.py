@@ -133,7 +133,7 @@ class BenchmarkHarness:
     def _resolve_strategy(self, name: str) -> BenchmarkStrategy:
         if name in self._custom_strategies:
             return self._custom_strategies[name]
-        return get_strategy(name)
+        return get_strategy(name, rag_mode=self.config.rag_mode)
 
     def _resolve_profile(self, design_id: str) -> DesignProfile:
         return self.registry.get(design_id)
@@ -172,7 +172,8 @@ class BenchmarkHarness:
                         f"status={res.get('status')} valid={res.get('valid')} "
                         f"wns={m.get('worst_slack_ns')}ns fmax={m.get('fmax_mhz')}MHz "
                         f"drc={m.get('drc_errors')} rss={res.get('peak_rss_mb', 0.0):.1f}MB "
-                        f"({res.get('duration_s', 0.0):.1f}s)",
+                        f"({res.get('duration_s', 0.0):.1f}s)"
+                    + (f" llm={proposal.llm_calls} tok={proposal.total_tokens} model={proposal.model_id}" if proposal.llm_calls else ""),
                         flush=True,
                     )
                 metrics = res.get("metrics") or {}
@@ -198,6 +199,12 @@ class BenchmarkHarness:
                     reused_upstream=bool(res.get("reused_upstream", False)),
                     fidelity=str(res.get("fidelity", "detailed_route")),
                     rationale=proposal.rationale,
+                    llm_calls=proposal.llm_calls,
+                    prompt_tokens=proposal.prompt_tokens,
+                    completion_tokens=proposal.completion_tokens,
+                    total_tokens=proposal.total_tokens,
+                    model_id=proposal.model_id,
+                    rag_mode=proposal.rag_mode if proposal.llm_calls else self.config.rag_mode,
                 )
             except ValueError as exc:
                 policy_rejections += 1
@@ -221,6 +228,12 @@ class BenchmarkHarness:
                     duration_s=0.0,
                     peak_rss_mb=0.0,
                     rationale=proposal.rationale,
+                    llm_calls=proposal.llm_calls,
+                    prompt_tokens=proposal.prompt_tokens,
+                    completion_tokens=proposal.completion_tokens,
+                    total_tokens=proposal.total_tokens,
+                    model_id=proposal.model_id,
+                    rag_mode=proposal.rag_mode if proposal.llm_calls else self.config.rag_mode,
                 )
             trials.append(rec)
 
@@ -228,6 +241,12 @@ class BenchmarkHarness:
         best = min(valid_trials, key=lambda t: t.clock_period_ns) if valid_trials else None
         max_rss = max((t.peak_rss_mb for t in trials), default=0.0)
         total_dur = round(sum(t.duration_s for t in trials), 3)
+        tot_llm_calls = sum(t.llm_calls for t in trials)
+        tot_prompt_tok = sum(t.prompt_tokens for t in trials)
+        tot_comp_tok = sum(t.completion_tokens for t in trials)
+        tot_tok = sum(t.total_tokens for t in trials)
+        model_ids = [t.model_id for t in trials if t.model_id]
+        resolved_model = model_ids[-1] if model_ids else None
 
         return StrategyReport(
             strategy=strategy.name,
@@ -249,6 +268,12 @@ class BenchmarkHarness:
             max_peak_rss_mb=round(max_rss, 2),
             memory_budget_ok=(max_rss <= self.config.memory_limit_mb),
             trials=tuple(trials),
+            llm_calls=tot_llm_calls,
+            prompt_tokens=tot_prompt_tok,
+            completion_tokens=tot_comp_tok,
+            total_tokens=tot_tok,
+            model_id=resolved_model,
+            rag_mode=self.config.rag_mode,
         )
 
     def run(self) -> BenchmarkSuiteReport:
@@ -270,6 +295,7 @@ class BenchmarkHarness:
             designs=self.config.designs,
             strategies=self.config.strategies,
             results=results,
+            rag_mode=self.config.rag_mode,
         )
         if self.config.output_dir:
             report.write(Path(self.config.output_dir))

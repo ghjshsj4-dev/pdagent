@@ -1,4 +1,5 @@
 import json
+import random
 from pathlib import Path
 import sys
 import tempfile
@@ -178,6 +179,88 @@ class TestBenchmarkFoundation(unittest.TestCase):
         sky = reg.get("gcd_sky130hd")
         self.assertEqual(sky.clock.primary_name, "core_clock")
         self.assertAlmostEqual(sky.clock.latency_ns, 0.290, places=3)
+
+    def test_llm_stage_agent_fails_loudly_without_api_key(self) -> None:
+        import os
+        from unittest.mock import patch
+        from pdagent.benchmarks.llm_strategy import LLMStageAgentStrategy
+
+        reg = get_registry()
+        prof = reg.get("gcd_nangate45")
+        strat = LLMStageAgentStrategy(rag_mode="off")
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "", "OPENAI_API_KEY": ""}, clear=False):
+            with self.assertRaises(RuntimeError) as ctx:
+                strat.propose(prof, [], 1, 3, random.Random(42))
+            self.assertIn("No API key found", str(ctx.exception))
+
+    def test_llm_stage_agent_telemetry_and_rag_modes_in_report(self) -> None:
+        from pdagent.benchmarks.llm_strategy import LLMCallResult, LLMStageAgentStrategy
+
+        for mode in ("off", "curated", "history"):
+            seen_prompts: list[str] = []
+
+            def fake_llm(messages: list[dict[str, str]]) -> LLMCallResult:
+                seen_prompts.append(messages[-1]["content"])
+                # Propose a valid gcd_nangate45 parameter set with realistic usage
+                return LLMCallResult(
+                    content=json.dumps({
+                        "params": {
+                            "clock_period_ns": 0.48,
+                            "CORE_UTILIZATION": 50,
+                            "PLACE_DENSITY_LB_ADDON": 0.20,
+                            "ABC_AREA": 1,
+                            "TNS_END_PERCENT": 100,
+                        },
+                        "rationale": f"Mocked LLM trial ({mode})",
+                    }),
+                    model_id="gemini-2.5-flash",
+                    prompt_tokens=200,
+                    completion_tokens=45,
+                    total_tokens=245,
+                )
+
+            with tempfile.TemporaryDirectory() as tmp:
+                out_dir = Path(tmp) / f"bench_{mode}"
+                cfg = BenchmarkConfig(
+                    designs=("gcd_nangate45",),
+                    strategies=("default_orfs", "llm_stage_agent"),
+                    budget=2,
+                    seed=42,
+                    mode="surrogate",
+                    rag_mode=mode,
+                    output_dir=str(out_dir),
+                )
+                strat = LLMStageAgentStrategy(rag_mode=mode, llm_fn=fake_llm)
+                report = BenchmarkHarness(cfg, strategies={"llm_stage_agent": strat}).run()
+
+                data = json.loads((out_dir / "benchmark_report.json").read_text(encoding="utf-8"))
+                md = (out_dir / "benchmark_report.md").read_text(encoding="utf-8")
+                self.assertEqual(data["rag_mode"], mode)
+
+                def_rep = data["results"]["gcd_nangate45"]["default_orfs"]
+                self.assertEqual(def_rep["llm_calls"], 0)
+                self.assertEqual(def_rep["total_tokens"], 0)
+                self.assertIsNone(def_rep["model_id"])
+
+                llm_rep = data["results"]["gcd_nangate45"]["llm_stage_agent"]
+                self.assertEqual(llm_rep["llm_calls"], 2)
+                self.assertEqual(llm_rep["prompt_tokens"], 400)
+                self.assertEqual(llm_rep["completion_tokens"], 90)
+                self.assertEqual(llm_rep["total_tokens"], 490)
+                self.assertEqual(llm_rep["model_id"], "gemini-2.5-flash")
+                self.assertEqual(llm_rep["rag_mode"], mode)
+                self.assertIn("gemini-2.5-flash", md)
+                self.assertIn("490", md)
+
+                if mode == "off":
+                    self.assertNotIn("curated_pd_knowledge", seen_prompts[0])
+                    self.assertNotIn("history_rationales", seen_prompts[-1])
+                elif mode == "curated":
+                    self.assertIn("curated_pd_knowledge", seen_prompts[0])
+                    self.assertNotIn("history_rationales", seen_prompts[-1])
+                elif mode == "history":
+                    self.assertIn("curated_pd_knowledge", seen_prompts[0])
+                    self.assertIn("history_rationales", seen_prompts[-1])
 
 if __name__ == "__main__":
     unittest.main()

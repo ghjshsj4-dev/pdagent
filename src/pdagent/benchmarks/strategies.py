@@ -14,6 +14,12 @@ from pdagent.design.profile import DesignProfile
 class Proposal:
     params: dict[str, Any]
     rationale: str = ""
+    llm_calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    model_id: str | None = None
+    rag_mode: str = "off"
 
 
 class BenchmarkStrategy(Protocol):
@@ -208,27 +214,32 @@ class StageAwareAgentStrategy:
         lo_clk, hi_clk = _clock_search_window(profile)
         params = _default_params(profile)
 
-        # Trial 1: Switch synthesis to delay-oriented mode (ABC_AREA=0) + conservative feasible clock
-        # so we immediately get a clean timing + physical digest on an applicable knob set.
+        # Trial 1: Start from design profile default ABC_AREA (no hardcoded synthesis prior)
+        # + conservative feasible clock probe for an unbiased initial timing + physical digest.
         if not history:
-            if profile.is_param_applicable("ABC_AREA"):
-                params["ABC_AREA"] = 0
             if profile.is_param_applicable("TNS_END_PERCENT"):
                 params["TNS_END_PERCENT"] = 100
             probe_clk = round(lo_clk + 0.55 * (hi_clk - lo_clk), 4)
             params["clock_period_ns"] = _clamp_param(profile, "clock_period_ns", probe_clk)
             return Proposal(
                 params=params,
-                rationale="Stage-aware Trial 1: enable delay-driven synthesis (ABC_AREA=0) for initial timing digest.",
+                rationale="Stage-aware Trial 1: profile-default ABC_AREA midpoint probe for initial timing digest.",
             )
 
         last = history[-1]
         best_valid = min((r for r in history if r.valid), key=lambda r: r.clock_period_ns, default=None)
-        base = dict(best_valid.params if best_valid is not None else last.params)
-
-        # Keep ABC_AREA=0 for timing closure when applicable.
-        if profile.is_param_applicable("ABC_AREA"):
-            base["ABC_AREA"] = 0
+        if best_valid is not None:
+            best_ref = best_valid
+        else:
+            best_ref = min(
+                history,
+                key=lambda r: (
+                    (r.clock_period_ns - r.setup_wns_ns)
+                    if r.setup_wns_ns is not None
+                    else r.clock_period_ns
+                ),
+            )
+        base = dict(best_ref.params)
 
         # Diagnose congestion / DRC / DRV first.
         if (last.drc_errors or 0) > 0 or (last.drv_violations or 0) > 0:
@@ -246,15 +257,19 @@ class StageAwareAgentStrategy:
                 rationale="Congestion/DRC detected: relaxing density/utilization (respecting profile guards).",
             )
 
-        # Trial 2: Tune one applicable physical knob (utilization if allowed, else placement density)
-        # while targeting estimated T* + small safety margin.
+        # Estimate achievable T* from the best empirical reference so far.
         est_t_star = (
-            round(last.clock_period_ns - last.setup_wns_ns, 4)
-            if last.setup_wns_ns is not None
-            else last.clock_period_ns
+            round(best_ref.clock_period_ns - best_ref.setup_wns_ns, 4)
+            if best_ref.setup_wns_ns is not None
+            else best_ref.clock_period_ns
         )
 
+        # Trial 2: Empirically probe the opposite ABC_AREA mode (0 vs 1) alongside
+        # the primary applicable floorplan/placement knob so Trial 3+ exploits the real winner.
         if trial_idx == 2:
+            if profile.is_param_applicable("ABC_AREA"):
+                first_abc = int(history[0].params.get("ABC_AREA", profile.parameters.defaults.get("ABC_AREA", 1)))
+                base["ABC_AREA"] = 0 if first_abc == 1 else 1
             if profile.is_param_applicable("CORE_UTILIZATION"):
                 base["CORE_UTILIZATION"] = _clamp_param(profile, "CORE_UTILIZATION", 46)
             elif profile.is_param_applicable("PLACE_DENSITY_LB_ADDON"):
@@ -263,7 +278,7 @@ class StageAwareAgentStrategy:
             base["clock_period_ns"] = _clamp_param(profile, "clock_period_ns", est_t_star + margin)
             return Proposal(
                 params=base,
-                rationale="Stage-aware Trial 2: tune primary applicable floorplan/placement knob at slack-guided T*.",
+                rationale="Stage-aware Trial 2: empirically probe opposite ABC_AREA and primary physical knob at slack-guided T*.",
             )
 
         if trial_idx == 3 and profile.is_param_applicable("PLACE_DENSITY_LB_ADDON"):
@@ -307,9 +322,13 @@ STRATEGY_REGISTRY: dict[str, BenchmarkStrategy] = {
 }
 
 
-def get_strategy(name: str) -> BenchmarkStrategy:
+def get_strategy(name: str, *, rag_mode: str = "off") -> BenchmarkStrategy:
     if name in STRATEGY_REGISTRY:
         return STRATEGY_REGISTRY[name]
+    if name == "llm_stage_agent":
+        from pdagent.benchmarks.llm_strategy import LLMStageAgentStrategy
+
+        return LLMStageAgentStrategy(rag_mode=rag_mode)
     if name in {"random_search", "autotuner_adapter", "gp_bo"}:
         from pdagent.optimization.optimizers import (
             AutoTunerAdapter,
@@ -326,5 +345,5 @@ def get_strategy(name: str) -> BenchmarkStrategy:
         return OptimizerBenchmarkStrategy(mapping[name]())
     raise KeyError(
         f"Unknown benchmark strategy {name!r}. Available: "
-        f"{sorted(list(STRATEGY_REGISTRY) + ['random_search', 'autotuner_adapter', 'gp_bo'])}"
+        f"{sorted(list(STRATEGY_REGISTRY) + ['random_search', 'autotuner_adapter', 'gp_bo', 'llm_stage_agent'])}"
     )

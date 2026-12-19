@@ -21,6 +21,8 @@ DEFAULT_DESIGNS: tuple[str, ...] = (
     "gcd_sky130hd",
 )
 
+VALID_RAG_MODES: tuple[str, ...] = ("off", "curated", "history")
+
 
 @dataclass(frozen=True)
 class BenchmarkConfig:
@@ -33,10 +35,13 @@ class BenchmarkConfig:
     timeout_s: int = 600
     num_cores: int = 2
     output_dir: str | None = None
+    rag_mode: str = "off"  # "off" | "curated" | "history"
 
     def validate(self) -> None:
         if self.mode not in {"surrogate", "live_orfs"}:
             raise ValueError(f"Unsupported benchmark mode: {self.mode!r}")
+        if self.rag_mode not in VALID_RAG_MODES:
+            raise ValueError(f"Unsupported rag_mode: {self.rag_mode!r}; expected {VALID_RAG_MODES}")
         if self.budget < 1:
             raise ValueError(f"budget must be >= 1, got {self.budget}")
         if self.memory_limit_mb <= 0:
@@ -70,6 +75,12 @@ class TrialRecord:
     reused_upstream: bool = False
     fidelity: str = "detailed_route"
     rationale: str = ""
+    llm_calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    model_id: str | None = None
+    rag_mode: str = "off"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -96,6 +107,12 @@ class StrategyReport:
     max_peak_rss_mb: float
     memory_budget_ok: bool
     trials: tuple[TrialRecord, ...] = field(default_factory=tuple)
+    llm_calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    model_id: str | None = None
+    rag_mode: str = "off"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -112,6 +129,7 @@ class BenchmarkSuiteReport:
     designs: tuple[str, ...]
     strategies: tuple[str, ...]
     results: dict[str, dict[str, StrategyReport]]
+    rag_mode: str = "off"
 
     @staticmethod
     def new_suite_id(mode: str, seed: int) -> str:
@@ -128,6 +146,7 @@ class BenchmarkSuiteReport:
             "memory_limit_mb": self.memory_limit_mb,
             "designs": list(self.designs),
             "strategies": list(self.strategies),
+            "rag_mode": self.rag_mode,
             "results": {
                 did: {strat: rep.to_dict() for strat, rep in strat_map.items()}
                 for did, strat_map in self.results.items()
@@ -138,11 +157,11 @@ class BenchmarkSuiteReport:
         lines = [
             f"# PDAgent Benchmark Report (`{self.suite_id}`)",
             "",
-            f"- **Mode**: `{self.mode}` | **Seed**: `{self.seed}` | **Budget**: `{self.budget}` trials | **Memory Limit**: `{self.memory_limit_mb:.0f} MB`",
+            f"- **Mode**: `{self.mode}` | **Seed**: `{self.seed}` | **Budget**: `{self.budget}` trials | **RAG Mode**: `{self.rag_mode}` | **Memory Limit**: `{self.memory_limit_mb:.0f} MB`",
             f"- **Generated (UTC)**: `{self.created_at_utc}`",
             "",
-            "| Design | Strategy | Valid / Total | Best Fmax (MHz) | Best Period (ns) | Area (um^2) | Power (mW) | Peak RSS (MB) | Mem OK | Time (s) |",
-            "|---|---|---:|---:|---:|---:|---:|---:|:---:|---:|",
+            "| Design | Strategy | Valid / Total | Best Fmax (MHz) | Best Period (ns) | Area (um^2) | Power (mW) | Peak RSS (MB) | Mem OK | Time (s) | LLM Calls | Tokens | Model |",
+            "|---|---|---:|---:|---:|---:|---:|---:|:---:|---:|---:|---:|---|",
         ]
         for did in self.designs:
             strat_map = self.results.get(did, {})
@@ -158,7 +177,8 @@ class BenchmarkSuiteReport:
                 lines.append(
                     f"| `{did}` | `{strat}` | {rep.valid_trials}/{rep.total_trials} | "
                     f"{fmax_s} | {per_s} | {area_s} | {pwr_s} | "
-                    f"{rep.max_peak_rss_mb:.1f} | {mem_s} | {rep.total_duration_s:.2f} |"
+                    f"{rep.max_peak_rss_mb:.1f} | {mem_s} | {rep.total_duration_s:.2f} | "
+                    f"{rep.llm_calls} | {rep.total_tokens} | {rep.model_id or '—'} |"
                 )
         lines.append("")
         return "\n".join(lines)

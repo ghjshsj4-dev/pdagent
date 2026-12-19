@@ -48,6 +48,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timeout-s", type=int, default=600, help="Per-run timeout in seconds.")
     p.add_argument("--num-cores", type=int, default=2, help="ORFS NUM_CORES (default: 2).")
     p.add_argument(
+        "--rag-mode",
+        choices=["off", "curated", "history"],
+        default="off",
+        help="RAG context mode for llm_stage_agent (default: off).",
+    )
+    p.add_argument(
         "--out",
         type=str,
         default="state/benchmarks/latest",
@@ -68,6 +74,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         timeout_s=args.timeout_s,
         num_cores=args.num_cores,
         output_dir=args.out,
+        rag_mode=args.rag_mode,
     )
     report = BenchmarkHarness(cfg).run()
     print(report.to_markdown())

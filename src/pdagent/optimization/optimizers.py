@@ -168,19 +168,20 @@ class SequentialGPBOOptimizer:
         budget: int,
         rng: random.Random,
     ) -> OptimizationSuggestion:
-        # 2-point space-filling warm start (conservative feasible + tighter delay-mode probe).
+        # 2-point empirical warm start: Trial 1 uses profile default ABC_AREA;
+        # Trial 2 flips ABC_AREA to the opposite mode so GP-BO observes both 0 and 1 empirically.
         if len(history) == 0:
             vec = [0.55 if d.name == "clock_period_ns" else 0.5 for d in space.dims]
             for i, d in enumerate(space.dims):
                 if d.name == "ABC_AREA":
-                    vec[i] = 0.0
+                    vec[i] = d.encode(d.default)
                 elif d.name == "TNS_END_PERCENT":
                     vec[i] = 1.0
             params = space.decode(vec)
             return OptimizationSuggestion(
                 params=params,
                 acquisition_value=None,
-                rationale="GP-BO warm-start #1: delay-mode midpoint probe.",
+                rationale="GP-BO warm-start #1: profile-default ABC_AREA midpoint probe.",
             )
 
         if len(history) == 1:
@@ -189,15 +190,17 @@ class SequentialGPBOOptimizer:
             if first.setup_wns_ns is not None and space.dims and space.dims[0].name == "clock_period_ns":
                 est_t = first.clock_period_ns - first.setup_wns_ns
                 vec[0] = space.dims[0].encode(est_t + max(0.005, est_t * 0.015))
-            # Perturb non-clock knobs slightly for GP gradient diversity
+            # Flip ABC_AREA empirically and perturb continuous knobs for GP gradient diversity
             for i, d in enumerate(space.dims):
-                if d.name not in {"clock_period_ns", "ABC_AREA", "TNS_END_PERCENT"}:
+                if d.name == "ABC_AREA":
+                    vec[i] = 0.0 if vec[i] >= 0.5 else 1.0
+                elif d.name not in {"clock_period_ns", "TNS_END_PERCENT"}:
                     vec[i] = min(max(vec[i] + rng.uniform(-0.15, 0.15), 0.0), 1.0)
             params = space.decode(vec)
             return OptimizationSuggestion(
                 params=params,
                 acquisition_value=None,
-                rationale="GP-BO warm-start #2: slack-guided feasible boundary probe.",
+                rationale="GP-BO warm-start #2: opposite ABC_AREA + slack-guided boundary probe.",
             )
 
         # Fit exact GP over all observed trials and maximize Expected Improvement.
