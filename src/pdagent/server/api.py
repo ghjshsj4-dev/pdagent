@@ -78,6 +78,23 @@ def make_handler(
             if path == "/api/v1/health":
                 self._send_json(daemon.health())
                 return
+            if path == "/api/v2/status":
+                import pdagent
+                from pdagent.benchmarks.schema import DEFAULT_STRATEGIES
+                from pdagent.design.registry import get_registry
+                from pdagent.skills.stage_spec import list_stage_skill_specs
+
+                reg = get_registry()
+                self._send_json(
+                    {
+                        "version": pdagent.__version__,
+                        "designs": [p.id for p in reg.list_profiles()],
+                        "strategies": list(DEFAULT_STRATEGIES) + ["random_search", "autotuner_adapter", "gp_bo"],
+                        "stage_skills": [s.stage for s in list_stage_skill_specs()],
+                        "health": daemon.health(),
+                    }
+                )
+                return
             if path == "/api/v1/sessions":
                 self._send_json({"sessions": daemon.list_sessions()})
                 return
@@ -191,6 +208,64 @@ def make_handler(
                 body = self._read_json()
             except Exception:
                 self._send_json({"error": "Invalid JSON"}, 400)
+                return
+            if path == "/api/v2/benchmark":
+                try:
+                    from pdagent.benchmarks import (
+                        DEFAULT_DESIGNS,
+                        DEFAULT_STRATEGIES,
+                        BenchmarkConfig,
+                        BenchmarkHarness,
+                    )
+
+                    designs = tuple(body.get("designs") or DEFAULT_DESIGNS)
+                    strategies = tuple(body.get("strategies") or DEFAULT_STRATEGIES)
+                    budget = max(1, min(int(body.get("budget", 5)), 20))
+                    seed = int(body.get("seed", 42))
+                    cfg = BenchmarkConfig(
+                        designs=designs,
+                        strategies=strategies,
+                        budget=budget,
+                        seed=seed,
+                        mode="surrogate",
+                    )
+                    rep = BenchmarkHarness(cfg).run()
+                    self._send_json({"report": rep.to_dict(), "markdown": rep.to_markdown()}, 200)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, 400)
+                return
+            if path == "/api/v2/rag-ablation":
+                try:
+                    from pdagent.benchmarks.schema import DEFAULT_DESIGNS
+                    from pdagent.knowledge import run_rag_ablation
+
+                    designs = tuple(body.get("designs") or DEFAULT_DESIGNS)
+                    budget = max(1, min(int(body.get("budget", 3)), 10))
+                    seed = int(body.get("seed", 42))
+                    rep = run_rag_ablation(designs=designs, budget=budget, seed=seed)
+                    self._send_json({"report": rep.to_dict(), "markdown": rep.to_markdown()}, 200)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, 400)
+                return
+            if path == "/api/v2/repair/propose":
+                try:
+                    from pdagent.design.registry import get_registry
+                    from pdagent.orchestrator import DiagnosisRepairEngine
+
+                    design_id = str(body.get("design_id", "gcd_nangate45"))
+                    profile = get_registry().get(design_id)
+                    engine = DiagnosisRepairEngine()
+                    props = engine.propose_repairs(
+                        profile,
+                        failed_stage=str(body.get("failed_stage", "route")),
+                        current_params=dict(body.get("current_params") or {}),
+                        log_text=str(body.get("log_text", "")),
+                        metrics=dict(body.get("metrics") or {}),
+                        base_checkpoint_id=body.get("base_checkpoint_id"),
+                    )
+                    self._send_json({"proposals": [p.to_dict() for p in props]}, 200)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, 400)
                 return
             if path == "/api/v1/sessions":
                 try:
