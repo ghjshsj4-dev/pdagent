@@ -40,7 +40,7 @@ class TestBenchmarkFoundation(unittest.TestCase):
         p = resolve_profile("gcd", "sky130hd")
         self.assertEqual(p.platform, "sky130hd")
         self.assertEqual(p.design, "gcd")
-        self.assertEqual(p.clock.primary_name, "clk")
+        self.assertEqual(p.clock.primary_name, "core_clock")
         self.assertFalse(p.has_floorplan_def)
         self.assertTrue(p.is_param_applicable("CORE_UTILIZATION"))
         ok = p.validate_params({"clock_period_ns": 1.3, "CORE_UTILIZATION": 45, "ABC_AREA": 0})
@@ -162,6 +162,22 @@ class TestBenchmarkFoundation(unittest.TestCase):
             self.assertIn("| Design | Strategy |", md)
             self.assertIn("`stage_aware_agent`", md)
 
+
+    def test_ordered_liberty_files_avoids_sky130_dummy_io_first(self) -> None:
+        from pdagent.metrics import ordered_liberty_files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lib_dir = Path(tmp)
+            (lib_dir / "sky130_dummy_io.lib").write_text("dummy", encoding="utf-8")
+            (lib_dir / "sky130_fd_sc_hd__tt_025C_1v80.lib").write_text("x" * 2048, encoding="utf-8")
+            ordered = [p.name for p in ordered_liberty_files(lib_dir)]
+            self.assertEqual(ordered[0], "sky130_fd_sc_hd__tt_025C_1v80.lib")
+            self.assertEqual(ordered[1], "sky130_dummy_io.lib")
+
+        reg = get_registry()
+        sky = reg.get("gcd_sky130hd")
+        self.assertEqual(sky.clock.primary_name, "core_clock")
+        self.assertAlmostEqual(sky.clock.latency_ns, 0.290, places=3)
 
 if __name__ == "__main__":
     unittest.main()

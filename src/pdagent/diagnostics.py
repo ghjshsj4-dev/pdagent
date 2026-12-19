@@ -144,7 +144,8 @@ def query_top_paths(
     if not Path(openroad_bin).exists() or not odb.exists() or not sdc.exists():
         return {"path_group_mix": {}, "top_paths": []}
 
-    libs = sorted(glob.glob(str(lib_dir / "*.lib")))
+    from pdagent.metrics import ordered_liberty_files
+    libs = [str(p) for p in ordered_liberty_files(lib_dir)]
     if not libs:
         return {"path_group_mix": {}, "top_paths": []}
 

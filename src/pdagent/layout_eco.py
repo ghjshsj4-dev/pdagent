@@ -112,7 +112,8 @@ def _resolve_run_files(run_id: str, platform: str, design: str, orfs_flow: Path)
     spef = res_dir / "6_final.spef"
     if not odb.exists() or not sdc.exists():
         raise FileNotFoundError(f"Missing 6_final.odb or 6_final.sdc for run_id={run_id!r}")
-    libs = sorted(glob.glob(str(lib_dir / "*.lib")))
+    from pdagent.metrics import ordered_liberty_files
+    libs = [str(p) for p in ordered_liberty_files(lib_dir)]
     if not libs:
         raise FileNotFoundError(f"No .lib files found in {lib_dir}")
     return libs, odb, sdc, spef

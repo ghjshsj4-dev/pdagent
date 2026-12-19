@@ -58,7 +58,8 @@ def build_bootstrap_tcl(
     if not odb.exists() or not sdc.exists():
         raise FileNotFoundError(f"Completed run artifacts not found for run_id={run_id!r} in {res_dir}")
 
-    libs = sorted(glob.glob(str(lib_dir / "*.lib")))
+    from pdagent.metrics import ordered_liberty_files
+    libs = [str(p) for p in ordered_liberty_files(lib_dir)]
     if not libs:
         raise FileNotFoundError(f"No .lib files found in {lib_dir}")
 

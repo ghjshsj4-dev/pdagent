@@ -136,7 +136,8 @@ class ECOOperator:
 
         # Find platform liberty files for STA inside OpenROAD
         lib_dir = session.backend.orfs_flow / "platforms" / platform / "lib"
-        libs = sorted(lib_dir.glob("*.lib")) if lib_dir.is_dir() else []
+        from pdagent.metrics import ordered_liberty_files
+        libs = ordered_liberty_files(lib_dir) if lib_dir.is_dir() else []
         lib_cmds = "\n".join(f"read_liberty {{{p}}}" for p in libs)
         script = (
             f"{lib_cmds}\n"

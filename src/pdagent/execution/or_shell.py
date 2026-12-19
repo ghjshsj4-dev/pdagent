@@ -274,7 +274,8 @@ class OpenROADShell:
         tcl_lines: list[str] = []
         lib_dir = Path("/OpenROAD-flow-scripts/flow/platforms") / checkpoint.platform / "lib"
         if lib_dir.is_dir():
-            for lib_file in sorted(lib_dir.glob("*.lib")):
+            from pdagent.metrics import ordered_liberty_files
+            for lib_file in ordered_liberty_files(lib_dir):
                 tcl_lines.append(f"read_liberty {{{lib_file}}}")
         tcl_lines.append(f"read_db {{{checkpoint.odb_path}}}")
         if checkpoint.sdc_path and Path(checkpoint.sdc_path).is_file():

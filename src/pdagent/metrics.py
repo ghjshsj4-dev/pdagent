@@ -134,6 +134,16 @@ def evaluate_validity(status: str, metrics: dict[str, Any]) -> dict[str, Any]:
     return {"valid": len(reasons) == 0, "reasons": reasons}
 
 
+def ordered_liberty_files(lib_dir: Path) -> list[Path]:
+    """Return Liberty files with primary stdcell libraries first (avoiding dummy_io unit poisoning)."""
+    lib_dir = Path(lib_dir)
+    if not lib_dir.is_dir():
+        return []
+    files = list(lib_dir.glob("*.lib"))
+    files.sort(key=lambda p: ("dummy" in p.name.lower(), -p.stat().st_size, p.name))
+    return files
+
+
 def query_opensta_timing(
     odb_path: Path,
     sdc_path: Path,
@@ -155,7 +165,7 @@ def query_opensta_timing(
     if not openroad_bin or not Path(odb_path).exists() or not Path(sdc_path).exists():
         return result
 
-    lib_files = sorted(glob.glob(str(Path(lib_dir) / "*.lib")))
+    lib_files = [str(p) for p in ordered_liberty_files(Path(lib_dir))]
     if not lib_files:
         return result
 

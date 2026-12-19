@@ -9,12 +9,12 @@ has_floorplan_def = false
 floorplan_def = ""
 
 [clock]
-primary_name = "clk"
+primary_name = "core_clock"
 port_name = "clk"
-virtual_io_name = "vclk_clk"
+virtual_io_name = "vclk_core_clock"
 default_period_ns = 1.1
 io_delay_pct = 0.20
-latency_ns = 0.0
+latency_ns = 0.290
 
 [parameters]
 applicable = ["clock_period_ns", "CORE_UTILIZATION", "PLACE_DENSITY_LB_ADDON", "ABC_AREA", "TNS_END_PERCENT"]
