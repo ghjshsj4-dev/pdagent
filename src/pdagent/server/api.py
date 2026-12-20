@@ -163,6 +163,41 @@ def make_handler(
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, 404)
                 return
+            if len(parts) == 8 and parts[:4] == ["", "api", "v1", "runs"] and parts[7] == "images":
+                plat, des, run_id = unquote(parts[4]), unquote(parts[5]), unquote(parts[6])
+                if any("/" in x or "\\" in x or ".." in x or not x for x in (plat, des, run_id)):
+                    self._send_json({"error": "Forbidden path"}, HTTPStatus.FORBIDDEN)
+                    return
+                rep_root = (daemon.backend.orfs_flow / "reports").resolve()
+                rep_dir = (rep_root / plat / des / run_id).resolve()
+                if not rep_dir.is_relative_to(rep_root):
+                    self._send_json({"error": "Forbidden path"}, HTTPStatus.FORBIDDEN)
+                    return
+                imgs = sorted(f.name for f in rep_dir.glob("*") if f.suffix.lower() in (".webp", ".png")) if rep_dir.is_dir() else []
+                self._send_json({"platform": plat, "design": des, "run_id": run_id, "images": imgs})
+                return
+            if len(parts) == 9 and parts[:4] == ["", "api", "v1", "runs"] and parts[7] == "image":
+                plat, des, run_id, img_name = unquote(parts[4]), unquote(parts[5]), unquote(parts[6]), unquote(parts[8])
+                if any("/" in x or "\\" in x or ".." in x or not x for x in (plat, des, run_id)):
+                    self._send_json({"error": "Forbidden path"}, HTTPStatus.FORBIDDEN)
+                    return
+                rep_root = (daemon.backend.orfs_flow / "reports").resolve()
+                rep_dir = (rep_root / plat / des / run_id).resolve()
+                fpath = (rep_dir / img_name).resolve()
+                if not rep_dir.is_relative_to(rep_root) or not fpath.is_relative_to(rep_dir):
+                    self._send_json({"error": "Forbidden path"}, HTTPStatus.FORBIDDEN)
+                    return
+                if not fpath.is_file():
+                    self._send_json({"error": "Image not found"}, 404)
+                    return
+                ctype = "image/webp" if fpath.suffix.lower() == ".webp" else "image/png"
+                raw = fpath.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
             if path == "/api/v1/events":
                 last_id = int(self.headers.get("Last-Event-ID", "0") or 0)
                 q = daemon.bus.subscribe(last_event_id=last_id)

@@ -33,8 +33,10 @@ def _http_json(url: str, payload: dict | None = None) -> tuple[int, dict]:
 class TestWorkbenchV2(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
+        from pdagent.execution.orfs_backend import ORFSBackend
         self.daemon = PDAgentDaemon(
             sessions_root=Path(self._tmp.name) / "sessions",
+            backend=ORFSBackend(orfs_flow=Path(self._tmp.name) / "orfs_flow"),
             governor=MemoryGovernor(min_headroom_mb=1, max_disk_used_pct=99.9),
         )
         self.srv = create_daemon_server(self.daemon, host="127.0.0.1", port=0)
@@ -212,6 +214,25 @@ class TestWorkbenchV2(unittest.TestCase):
         for token in ("function escHtml(", "/api/v1/profiles", "/optimize/decision", "data-opt-approve", "data-opt-reject"):
             self.assertIn(token, js)
 
+
+    def test_v2_run_images_endpoint_and_traversal_block(self) -> None:
+        rep_dir = self.daemon.backend.orfs_flow / "reports" / "sky130hd" / "gcd" / "run_demo_01"
+        rep_dir.mkdir(parents=True, exist_ok=True)
+        (rep_dir / "final_all.webp").write_bytes(b"RIFFdemoWEBP")
+        status, body = _http_json(f"{self.base}/api/v1/runs/sky130hd/gcd/run_demo_01/images")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["images"], ["final_all.webp"])
+        with urllib.request.urlopen(
+            f"{self.base}/api/v1/runs/sky130hd/gcd/run_demo_01/image/final_all.webp", timeout=5
+        ) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Type"), "image/webp")
+            self.assertEqual(resp.read(), b"RIFFdemoWEBP")
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(
+                f"{self.base}/api/v1/runs/sky130hd/gcd/run_demo_01/image/..%2F..%2Fetc%2Fpasswd", timeout=5
+            )
+        self.assertEqual(ctx.exception.code, 403)
 
 if __name__ == "__main__":
     unittest.main()

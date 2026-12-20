@@ -474,9 +474,19 @@ class PDAgentDaemon:
                     if prop.model_id:
                         resolved_model_id = prop.model_id
 
+                    rep_dir = self.backend.orfs_flow / "reports" / profile.platform / profile.design / rec.run_id
+                    trial_imgs = (
+                        sorted(f.name for f in rep_dir.glob("*") if f.suffix.lower() in (".webp", ".png"))
+                        if rep_dir.is_dir()
+                        else []
+                    )
                     trial_dict = {
                         "trial_idx": trial_idx,
                         "budget": budget,
+                        "run_id": rec.run_id,
+                        "platform": profile.platform,
+                        "design": profile.design,
+                        "images": trial_imgs,
                         "branch_label": f"cand_{trial_idx:02d}",
                         "clock_period_ns": round(clk, 4),
                         "params": dict(rec.params),

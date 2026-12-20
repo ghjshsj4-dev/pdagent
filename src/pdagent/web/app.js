@@ -7,6 +7,7 @@ let state = {
   profiles: [],
   data: null,
   selectedCp: null,
+  selectedV2Trial: null,
   tab: "layout",
   dtab: "orfs",
   activeImg: null,
@@ -151,6 +152,13 @@ async function loadSession(sid) {
   if (!state.selectedCp && state.data.checkpoints.length) {
     state.selectedCp = state.data.checkpoints[state.data.checkpoints.length - 1].checkpoint_id;
   }
+  const v2Trials = (state.data.v2_optimize && state.data.v2_optimize.trials) || [];
+  if (!state.selectedCp && v2Trials.length) {
+    const preferred = state.data.v2_optimize.best_trial || v2Trials[v2Trials.length - 1];
+    if (!state.selectedV2Trial || !v2Trials.some((t) => t.run_id === state.selectedV2Trial.run_id)) {
+      state.selectedV2Trial = preferred;
+    }
+  }
   if (state.selectedCp) {
     $("activeCpBadge").textContent = `Selected: ${state.selectedCp}`;
     $("tclPrompt").textContent = `${state.selectedCp}>`;
@@ -205,9 +213,25 @@ function renderFlowMap() {
 
 function selectCheckpoint(cpId) {
   state.selectedCp = cpId;
+  state.selectedV2Trial = null;
   $("activeCpBadge").textContent = `Selected: ${cpId}`;
   $("tclPrompt").textContent = `${cpId}>`;
   renderFlowMap();
+  renderInspector();
+}
+
+function selectV2Trial(runId, switchToLayout = true) {
+  const trials = (state.data && state.data.v2_optimize && state.data.v2_optimize.trials) || [];
+  const found = trials.find((t) => t.run_id === runId);
+  if (!found) return;
+  state.selectedCp = null;
+  state.selectedV2Trial = found;
+  state.activeImg = null;
+  $("activeCpBadge").textContent = `Selected: ${found.branch_label} (${found.run_id})`;
+  if (switchToLayout) {
+    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x.dataset.tab === "layout"));
+    state.tab = "layout";
+  }
   renderInspector();
 }
 
@@ -219,7 +243,8 @@ function renderV2CandidateTable(summary) {
     const statusCls = t.valid ? "badge-pass" : "badge-fail";
     const statusLbl = t.valid ? (isBest ? "BEST" : "PASS") : "FAIL";
     const drcDrv = `${t.drc_errors ?? "—"} / ${t.drv_violations ?? "—"}`;
-    return `<tr class="${isBest ? "best-row" : ""}">
+    const runAttr = t.run_id ? `data-v2-run="${escHtml(t.run_id)}" style="cursor:pointer" title="Click to inspect chip layout"` : "";
+    return `<tr class="${isBest ? "best-row" : ""}" ${runAttr}>
       <td>${escHtml(t.branch_label || ("T" + t.trial_idx))}</td>
       <td>${escHtml(fmtNum(t.clock_period_ns, 4))}</td>
       <td>${escHtml(fmtNum(t.wns_ns, 4))}</td>
@@ -324,6 +349,7 @@ function renderMissionLog() {
     return `<div class="card"><span class="muted">[${escHtml(ev.event)}] ${escHtml(ev.stage || ev.message || ev.goal || ev.reason || "")}</span></div>`;
   }).join("");
   $("missionLog").querySelectorAll("[data-cp]").forEach((el) => el.addEventListener("click", () => selectCheckpoint(el.dataset.cp)));
+  $("missionLog").querySelectorAll("[data-v2-run]").forEach((el) => el.addEventListener("click", () => selectV2Trial(el.dataset.v2Run, true)));
   $("missionLog").querySelectorAll("[data-approve-plan]").forEach((el) => el.addEventListener("click", async () => { el.disabled = true; await api(`/api/v1/sessions/${encodeURIComponent(state.sid)}/approve`, { plan_id: el.dataset.approvePlan }); }));
   $("missionLog").querySelectorAll("[data-reject-plan]").forEach((el) => el.addEventListener("click", async () => { el.disabled = true; await api(`/api/v1/sessions/${encodeURIComponent(state.sid)}/reject`, { plan_id: el.dataset.rejectPlan }); await loadSession(state.sid); }));
   $("missionLog").querySelectorAll("[data-approve-change]").forEach((el) => el.addEventListener("click", async () => { el.disabled = true; await api(`/api/v1/sessions/${encodeURIComponent(state.sid)}/approve`, { change_id: el.dataset.approveChange }); }));
@@ -336,13 +362,40 @@ function renderMissionLog() {
 async function renderInspector() {
   const body = $("inspectorBody");
   const v2Opt = state.data ? state.data.v2_optimize : null;
+  if (!state.selectedCp && state.selectedV2Trial && state.tab === "layout") {
+    const tr = state.selectedV2Trial;
+    $("canvasControls").style.display = "flex";
+    try {
+      const info = await api(`/api/v1/runs/${encodeURIComponent(tr.platform)}/${encodeURIComponent(tr.design)}/${encodeURIComponent(tr.run_id)}/images`);
+      const imgs = info.images || [];
+      if (!imgs.length) {
+        $("viewPills").replaceChildren();
+        body.innerHTML = `<div class="viewport"><div style="text-align:center;color:#8b949e"><div style="font-size:14px;color:#e6edf3;margin-bottom:6px">${escHtml(tr.branch_label)} · ${escHtml(tr.run_id)}</div><div>No rendered layout images found for this trial (surrogate mode or ORFS did not emit .webp reports).</div></div></div>`;
+        return;
+      }
+      if (!state.activeImg || !imgs.includes(state.activeImg)) {
+        state.activeImg = imgs.find((n) => n.includes("all")) || imgs.find((n) => n.includes("routing")) || imgs[0];
+      }
+      $("viewPills").innerHTML = imgs.map((im) => `<button class="vpill ${im === state.activeImg ? "active" : ""}" data-img="${escHtml(im)}">${escHtml(im.replace(/^final_/, "").replace(/\.(webp|png)$/i, ""))}</button>`).join("");
+      $("viewPills").querySelectorAll(".vpill").forEach((b) => b.addEventListener("click", () => { state.activeImg = b.dataset.img; renderInspector(); }));
+      body.innerHTML = `<div class="viewport" id="chipViewport"><img id="chipImg" src="/api/v1/runs/${encodeURIComponent(tr.platform)}/${encodeURIComponent(tr.design)}/${encodeURIComponent(tr.run_id)}/image/${encodeURIComponent(state.activeImg)}" style="transform:translate(${state.panX}px,${state.panY}px) scale(${state.zoom})"/></div>`;
+      bindViewportPanZoom();
+    } catch (e) {
+      const p = document.createElement("p");
+      p.className = "badge-fail";
+      p.textContent = e.message || String(e);
+      body.replaceChildren(p);
+    }
+    return;
+  }
   if (state.tab === "qor" && !state.selectedCp && v2Opt) {
     $("canvasControls").style.display = "none";
     body.innerHTML = `<div class="card v2-card"><div class="card-title"><span>V2 Optimization Telemetry · ${escHtml(v2Opt.strategy)} (${escHtml(v2Opt.profile_id)})</span><span class="muted">${escHtml(v2Opt.status)}</span></div>${renderV2CandidateTable(v2Opt)}</div>`;
+    body.querySelectorAll("[data-v2-run]").forEach((el) => el.addEventListener("click", () => selectV2Trial(el.dataset.v2Run, true)));
     return;
   }
   if (!state.selectedCp) {
-    body.innerHTML = `<p class="muted">Select a checkpoint node in the Flow Map to inspect its layout, QoR gates, and artifacts.</p>`;
+    body.innerHTML = `<p class="muted">Select a checkpoint node in the Flow Map or click a V2 candidate row to inspect its chip layout, QoR gates, and artifacts.</p>`;
     return;
   }
   try {
@@ -524,6 +577,7 @@ $("tclForm").addEventListener("submit", async (e) => {
 
 $("sessionSelect").addEventListener("change", (e) => {
   state.selectedCp = null;
+  state.selectedV2Trial = null;
   connectSSE();
   loadSession(e.target.value);
 });
