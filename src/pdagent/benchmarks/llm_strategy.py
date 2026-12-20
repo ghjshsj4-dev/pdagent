@@ -97,7 +97,9 @@ def _extract_json_object(raw: str) -> dict[str, Any]:
     return parsed
 
 
-def _retrieve_curated_rag(profile: DesignProfile, history: list[TrialRecord], top_k: int = 2) -> str:
+def _retrieve_curated_rag_with_ids(
+    profile: DesignProfile, history: list[TrialRecord], top_k: int = 2
+) -> tuple[str, tuple[str, ...]]:
     try:
         from pdagent.rag import KnowledgeIndex
 
@@ -106,16 +108,53 @@ def _retrieve_curated_rag(profile: DesignProfile, history: list[TrialRecord], to
             query = f"{profile.platform} routing DRC congestion placement density utilization"
         else:
             query = f"{profile.platform} setup timing slack clock period ABC_AREA synthesis"
-        hits = kb.retrieve(query, top_k=top_k, log_event=False)
+        hits = kb.retrieve(query, top_k=top_k, log_event=True)
         if not hits:
-            return ""
+            return "", ()
+        doc_ids = tuple(str(h["doc_id"]) for h in hits if h.get("doc_id"))
         chunks = [
             f"[{h['doc_id']}] {h.get('title', h['doc_id'])}: {str(h.get('text', h.get('snippet', '')))[:800]}"
             for h in hits
         ]
-        return "\n".join(chunks)
+        return "\n".join(chunks), doc_ids
     except Exception:
-        return ""
+        return "", ()
+
+
+def _retrieve_curated_rag(profile: DesignProfile, history: list[TrialRecord], top_k: int = 2) -> str:
+    text, _ = _retrieve_curated_rag_with_ids(profile, history, top_k=top_k)
+    return text
+
+
+def _load_stage_skills(
+    profile: DesignProfile, history: list[TrialRecord]
+) -> tuple[str, tuple[str, ...]]:
+    try:
+        from pdagent.skills.stage_spec import STAGE_SKILL_SPECS
+
+        if history and ((history[-1].drc_errors or 0) > 0 or (history[-1].drv_violations or 0) > 0):
+            stages = ("place", "route")
+        else:
+            stages = ("synth", "place", "finish")
+        lines: list[str] = []
+        names: list[str] = []
+        for st in stages:
+            spec = STAGE_SKILL_SPECS.get(st)
+            if spec is None:
+                continue
+            names.append(spec.skill_name)
+            knobs = ", ".join(spec.applicable_knobs(profile)) or "none"
+            md_path = spec.skill_md_path()
+            excerpt = ""
+            if md_path.is_file():
+                excerpt = md_path.read_text(encoding="utf-8").strip()[:400]
+            lines.append(
+                f"[{spec.skill_name}] stage={spec.stage} applicable_knobs=({knobs}) "
+                f"objective={spec.primary_objective}\n{excerpt}"
+            )
+        return "\n\n".join(lines), tuple(names)
+    except Exception:
+        return "", ()
 
 
 class LLMStageAgentStrategy:
@@ -191,10 +230,17 @@ class LLMStageAgentStrategy:
             "prior_trials": trials_summary,
         }
 
+        self._last_rag_hits: tuple[str, ...] = ()
+        self._last_skill_specs: tuple[str, ...] = ()
         if self.rag_mode in {"curated", "history"}:
-            rag_text = _retrieve_curated_rag(profile, history, top_k=2)
+            rag_text, rag_ids = _retrieve_curated_rag_with_ids(profile, history, top_k=2)
+            self._last_rag_hits = rag_ids
             if rag_text:
                 user_payload["curated_pd_knowledge"] = rag_text
+            skill_text, skill_names = _load_stage_skills(profile, history)
+            self._last_skill_specs = skill_names
+            if skill_text:
+                user_payload["stage_skill_specs"] = skill_text
 
         if self.rag_mode == "history" and history:
             user_payload["history_rationales"] = [
@@ -251,4 +297,6 @@ class LLMStageAgentStrategy:
             total_tokens=res.total_tokens,
             model_id=res.model_id,
             rag_mode=self.rag_mode,
+            rag_hits=getattr(self, "_last_rag_hits", ()),
+            skill_specs=getattr(self, "_last_skill_specs", ()),
         )

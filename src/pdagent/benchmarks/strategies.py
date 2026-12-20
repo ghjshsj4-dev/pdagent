@@ -20,6 +20,8 @@ class Proposal:
     total_tokens: int = 0
     model_id: str | None = None
     rag_mode: str = "off"
+    rag_hits: tuple[str, ...] = ()
+    skill_specs: tuple[str, ...] = ()
 
 
 class BenchmarkStrategy(Protocol):

@@ -180,6 +180,9 @@ class TestWorkbenchV2(unittest.TestCase):
         self.assertEqual(v2["llm_calls"], 2)
         self.assertEqual(v2["total_tokens"], 600)
         self.assertEqual(v2["rag_mode"], "curated")
+        self.assertTrue(v2["rag_hits"], "Expected non-empty rag_hits for rag_mode=curated")
+        self.assertIn("stage-synth", v2["skill_specs"])
+        self.assertTrue(all(t["rag_hits"] and t["skill_specs"] for t in v2["trials"]))
 
         # Invalid strategy returns HTTP 400
         req = urllib.request.Request(

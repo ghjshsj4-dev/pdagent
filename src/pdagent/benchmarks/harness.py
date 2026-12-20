@@ -205,6 +205,8 @@ class BenchmarkHarness:
                     total_tokens=proposal.total_tokens,
                     model_id=proposal.model_id,
                     rag_mode=proposal.rag_mode if proposal.llm_calls else self.config.rag_mode,
+                    rag_hits=proposal.rag_hits,
+                    skill_specs=proposal.skill_specs,
                 )
             except ValueError as exc:
                 policy_rejections += 1
@@ -234,6 +236,8 @@ class BenchmarkHarness:
                     total_tokens=proposal.total_tokens,
                     model_id=proposal.model_id,
                     rag_mode=proposal.rag_mode if proposal.llm_calls else self.config.rag_mode,
+                    rag_hits=proposal.rag_hits,
+                    skill_specs=proposal.skill_specs,
                 )
             trials.append(rec)
 

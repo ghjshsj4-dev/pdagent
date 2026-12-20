@@ -462,6 +462,8 @@ class PDAgentDaemon:
                         total_tokens=prop.total_tokens,
                         model_id=prop.model_id,
                         rag_mode=rag_mode,
+                        rag_hits=prop.rag_hits,
+                        skill_specs=prop.skill_specs,
                     )
                     history.append(rec)
 
@@ -492,6 +494,8 @@ class PDAgentDaemon:
                         "total_tokens": int(prop.total_tokens),
                         "model_id": trial_model,
                         "rationale": prop.rationale,
+                        "rag_hits": list(prop.rag_hits),
+                        "skill_specs": list(prop.skill_specs),
                     }
                     trials_out.append(trial_dict)
 
@@ -507,6 +511,8 @@ class PDAgentDaemon:
                         "llm_calls": total_llm_calls,
                         "total_tokens": total_tokens,
                         "peak_rss_mb": round(peak_rss_mb, 1),
+                        "rag_hits": sorted({h for tr in trials_out for h in tr.get("rag_hits", [])}),
+                        "skill_specs": sorted({s for tr in trials_out for s in tr.get("skill_specs", [])}),
                         "trials": list(trials_out),
                         "best_trial": None,
                         "stopped": False,
@@ -545,6 +551,8 @@ class PDAgentDaemon:
                     "llm_calls": total_llm_calls,
                     "total_tokens": total_tokens,
                     "peak_rss_mb": round(peak_rss_mb, 1),
+                    "rag_hits": sorted({h for tr in trials_out for h in tr.get("rag_hits", [])}),
+                    "skill_specs": sorted({s for tr in trials_out for s in tr.get("skill_specs", [])}),
                     "best_trial": best_trial,
                     "trials": trials_out,
                     "stopped": stopped,

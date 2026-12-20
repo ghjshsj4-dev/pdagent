@@ -235,6 +235,8 @@ function renderV2CandidateTable(summary) {
     <span class="tpill">Calls: ${escHtml(summary.llm_calls ?? 0)} · Tok: ${escHtml(summary.total_tokens ?? 0)}</span>
     <span class="tpill">Peak RSS: ${escHtml(fmtNum(summary.peak_rss_mb, 1, " MB"))}</span>
     <span class="tpill">RAG: ${escHtml(summary.rag_mode || "off")}</span>
+    ${(summary.rag_hits && summary.rag_hits.length) ? `<span class="tpill">Docs: ${escHtml(summary.rag_hits.join(", "))}</span>` : ""}
+    ${(summary.skill_specs && summary.skill_specs.length) ? `<span class="tpill">Skills: ${escHtml(summary.skill_specs.join(", "))}</span>` : ""}
   </div>`;
   return `${telemetry}<table><tr><th>Branch</th><th>Clk(ns)</th><th>WNS(ns)</th><th>Fmax</th><th>Area</th><th>Pwr(mW)</th><th>DRC/DRV</th><th>Status</th></tr>${rows || '<tr><td colspan="8" class="muted">No trials yet</td></tr>'}</table>`;
 }
